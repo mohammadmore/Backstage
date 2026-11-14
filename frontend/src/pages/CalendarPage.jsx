@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { SlideGroup } from '../lib/motion';
 import { api } from '../lib/api';
 import { toPersianNum, g2j, j2g, jalaliMonthLength, JALALI_MONTHS, parseDate, statusInfo, ymd } from '../lib/utils';
 import { navigate } from '../lib/router';
@@ -70,14 +71,14 @@ export default function CalendarPage() {
                             ⚠ {toPersianNum(conflictCount)} رویداد با تداخل
                         </button>
                     )}
-                    <div className="flex glass-soft border rounded-xl p-1" role="group" aria-label="نوع نمایش">
-                        {[['month', 'ماهانه'], ['list', 'فهرست']].map(([k, l]) => <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)} className={`px-3 py-1.5 rounded-lg text-sm font-semibold ${view === k ? 'bg-grad text-white' : 'text-slate-600 dark:text-slate-300'}`}>{l}</button>)}
-                    </div>
+                    <SlideGroup className="flex glass-soft border rounded-xl p-1" indicatorClass="bg-grad rounded-lg" role="group" aria-label="نوع نمایش">
+                        {[['month', 'ماهانه'], ['list', 'فهرست']].map(([k, l]) => <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)} className={`px-3 py-1.5 rounded-lg text-sm font-semibold duration-300 ${view === k ? 'text-white' : 'text-slate-600 dark:text-slate-300'}`}>{l}</button>)}
+                    </SlideGroup>
                 </div>
             </div>
 
             {events === null ? <p className="text-center py-16 text-slate-500 pulse-text">در حال بارگذاری...</p> : view === 'month' ? (
-                <div className="glass border rounded-3xl p-2 sm:p-4 overflow-x-auto custom-scroll">
+                <div key="month" className="fade-in glass border rounded-3xl p-2 sm:p-4 overflow-x-auto custom-scroll">
                     <div className="grid grid-cols-7 gap-1 min-w-[640px]">
                         {WEEK.map(w => <div key={w} className="text-center text-xs font-semibold text-slate-500 dark:text-slate-400 py-2">{w}</div>)}
                         {Array.from({ length: offset }).map((_, i) => <div key={'e' + i} />)}
@@ -95,7 +96,7 @@ export default function CalendarPage() {
                     </div>
                 </div>
             ) : (
-                <ul className="space-y-2.5">
+                <ul key="list" className="fade-in space-y-2.5">
                     {list.length === 0 && <li className="glass border rounded-3xl text-center py-12 text-slate-500">در این ماه رویدادی ثبت نشده است.</li>}
                     {list.map(e => {
                         const st = statusInfo(e.status);

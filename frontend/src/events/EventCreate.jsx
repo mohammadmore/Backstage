@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { SlideGroup } from '../lib/motion';
 import { api } from '../lib/api';
 import { toPersianNum, safeJson, parseDate, formatMoney } from '../lib/utils';
 import { toast, confirmDialog } from '../lib/ui';
@@ -139,8 +140,14 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
         if (res) { toast('رویداد جدید ساخته شد.'); onDone(res.id); }
     };
 
-    const answerBtn = (q, val, label, active) => (
-        <button type="button" aria-pressed={hybridAnswers[q.id] === val} onClick={() => setAnswer(q.id, val)} className={`flex-1 py-2.5 rounded-xl font-semibold border-2 transition-colors ${hybridAnswers[q.id] === val ? active : 'glass-soft border-transparent text-slate-600 dark:text-slate-300 hover:bg-white/60'}`}>{label}</button>
+    // پاسخ انتخاب‌شده: رنگ پس‌زمینه روی نشانگر لغزان است و هنگام تغییر پاسخ سُر می‌خورد و رنگش عوض می‌شود
+    const ANSWER_STYLE = {
+        yes: { ind: 'bg-green-100 dark:bg-green-900/40 border-green-500', text: 'text-green-800 dark:text-green-300' },
+        no: { ind: 'bg-red-100 dark:bg-red-900/40 border-red-500', text: 'text-red-800 dark:text-red-300' },
+        unknown: { ind: 'bg-amber-100 dark:bg-amber-900/40 border-amber-500', text: 'text-amber-800 dark:text-amber-300' },
+    };
+    const answerBtn = (q, val, label) => (
+        <button type="button" aria-pressed={hybridAnswers[q.id] === val} onClick={() => setAnswer(q.id, val)} className={`flex-1 py-2.5 rounded-xl font-semibold border-2 border-transparent transition-colors duration-300 ${hybridAnswers[q.id] === val ? ANSWER_STYLE[val].text : 'glass-soft text-slate-600 dark:text-slate-300 hover:bg-white/60'}`}>{label}</button>
     );
 
     const renderStepContent = () => {
@@ -155,11 +162,11 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
                         <fieldset key={q.id} className="glass p-4 rounded-2xl border-2">
                             <legend className="sr-only">{q.text}</legend>
                             <p className="font-semibold text-slate-800 dark:text-white mb-3">{toPersianNum(idx + 1)}. {q.text}</p>
-                            <div className="flex flex-wrap gap-2">
-                                {answerBtn(q, 'yes', 'بله', 'bg-green-100 dark:bg-green-900/40 border-green-500 text-green-800 dark:text-green-300')}
-                                {answerBtn(q, 'no', 'خیر', 'bg-red-100 dark:bg-red-900/40 border-red-500 text-red-800 dark:text-red-300')}
-                                {answerBtn(q, 'unknown', 'معلوم نیست', 'bg-amber-100 dark:bg-amber-900/40 border-amber-500 text-amber-800 dark:text-amber-300')}
-                            </div>
+                            <SlideGroup className="flex flex-wrap gap-2" indicatorClass={`rounded-xl border-2 ${(ANSWER_STYLE[hybridAnswers[q.id]] || {}).ind || ''}`}>
+                                {answerBtn(q, 'yes', 'بله')}
+                                {answerBtn(q, 'no', 'خیر')}
+                                {answerBtn(q, 'unknown', 'معلوم نیست')}
+                            </SlideGroup>
                         </fieldset>
                     ))}
                 </div>
@@ -232,11 +239,11 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
                     </label>
                     <p className="text-sm text-slate-500 dark:text-slate-400">{guestsNum > 0 ? 'سالن‌ها بر اساس تناسب ظرفیت با تعداد مهمانان مرتب شده‌اند.' : 'با وارد کردن تعداد مهمانان، سالن‌ها بر اساس تناسب ظرفیت مرتب می‌شوند.'} انتخاب مکان اختیاری است.</p>
                     {venues.length === 0 && <p className="text-center text-slate-500 py-6">هنوز مکانی در دیتابیس ثبت نشده است.</p>}
-                    <div className="space-y-2.5" role="radiogroup" aria-label="مکان برگزاری">
+                    <SlideGroup className="space-y-2.5" indicatorClass="slide-ind-top rounded-2xl ring-2 ring-violet-500 border-2 border-indigo-600" role="radiogroup" aria-label="مکان برگزاری">
                         {venues.map(v => {
                             const sel = form.venue_id == v.id;
                             return (
-                                <button type="button" role="radio" aria-checked={sel} key={v.id} onClick={() => setForm({ ...form, venue_id: sel ? '' : v.id })} className={`w-full text-right p-4 border-2 rounded-2xl flex justify-between items-center transition-colors ${sel ? 'ring-2 ring-violet-500 border-indigo-600 bg-grad-soft' : v.color}`}>
+                                <button type="button" role="radio" aria-checked={sel} key={v.id} onClick={() => setForm({ ...form, venue_id: sel ? '' : v.id })} className={`w-full text-right p-4 border-2 rounded-2xl flex justify-between items-center transition-colors duration-300 ${sel ? 'border-transparent bg-grad-soft' : v.color}`}>
                                     <span>
                                         <span className="font-bold block text-slate-800 dark:text-white">{toPersianNum(v.name)}</span>
                                         <span className="text-sm flex items-center gap-2 mt-1 opacity-90">ظرفیت: {toPersianNum(v.capacity || 0)} نفر {v.label && <span className="bg-white/80 px-2 py-0.5 rounded-md text-xs">{v.label}</span>}</span>
@@ -246,7 +253,7 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
                                 </button>
                             );
                         })}
-                    </div>
+                    </SlideGroup>
                 </div>
             );
         }
@@ -345,21 +352,21 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
                 </div>
                 {/* مراحل نام‌دار؛ مراحل دیده‌شده قابل کلیک هستند */}
                 <nav aria-label="مراحل" className="glass px-3 py-2.5 border-b overflow-x-auto custom-scroll">
-                    <ol className="flex gap-1.5 min-w-max">
+                    <SlideGroup as="ol" className="flex gap-1.5 min-w-max" indicatorClass="bg-grad rounded-lg">
                         {steps.map((s, i) => {
                             const cnt = s.catId !== undefined ? countInCat(s.catId) : 0;
                             const reachable = i <= Math.max(maxStep, 1) || !!form.title.trim();
                             return (
                                 <li key={i}>
-                                    <button type="button" disabled={!reachable} aria-current={i === step ? 'step' : undefined} onClick={() => goTo(i)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-40 ${i === step ? 'bg-grad text-white' : i <= maxStep ? 'text-indigo-800 dark:text-indigo-300 hover:bg-white/60 bg-grad-soft' : 'glass-soft text-slate-500 dark:text-slate-400'}`}>
+                                    <button type="button" disabled={!reachable} aria-current={i === step ? 'step' : undefined} onClick={() => goTo(i)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-40 duration-300 ${i === step ? 'text-white' : i <= maxStep ? 'text-indigo-800 dark:text-indigo-300 hover:bg-white/60 bg-grad-soft' : 'glass-soft text-slate-500 dark:text-slate-400'}`}>
                                         {toPersianNum(i + 1)}. {toPersianNum(s.label)}{cnt > 0 && <span className="mr-1 bg-white/90 text-indigo-700 rounded-full px-1.5">{toPersianNum(cnt)}</span>}
                                     </button>
                                 </li>
                             );
                         })}
-                    </ol>
+                    </SlideGroup>
                 </nav>
-                <div className="p-4 sm:p-7 flex-1 overflow-y-auto custom-scroll">{renderStepContent()}</div>
+                <div className="p-4 sm:p-7 flex-1 overflow-y-auto custom-scroll"><div key={step} className="fade-in">{renderStepContent()}</div></div>
 
                 <div className="glass p-3 sm:p-5 border-t flex gap-3 justify-between items-center">
                     <div className="flex gap-2">

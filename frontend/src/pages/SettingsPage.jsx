@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { SlideGroup } from '../lib/motion';
 import { api, apiUrl } from '../lib/api';
 import { toast, confirmDialog, formDialog } from '../lib/ui';
 import { toPersianNum, toJalaliDateTime, fileSize, ROLE_LABELS } from '../lib/utils';
@@ -60,13 +61,13 @@ export default function SettingsPage({ user, onOpenSecurity }) {
             </div>
 
             <Section title="ورود دومرحله‌ای (اختیاری)" desc="با فعال‌سازی، کاربران علاوه بر رمز عبور یک کد ۶ رقمی از برنامه احراز هویت گوشی (Google Authenticator و مشابه) وارد می‌کنند.">
-                <div className="grid sm:grid-cols-3 gap-2" role="radiogroup" aria-label="حالت ورود دومرحله‌ای">
+                <SlideGroup className="grid sm:grid-cols-3 gap-2" indicatorClass="border-2 border-violet-500 bg-grad-soft rounded-2xl" role="radiogroup" aria-label="حالت ورود دومرحله‌ای">
                     {[['off', 'غیرفعال', 'هیچ‌کس کد نمی‌خواهد'], ['optional', 'اختیاری', 'هر کاربر خودش می‌تواند فعال کند'], ['required_office', 'الزامی برای مدیران', 'مدیر کل، مدیر پروژه و حسابدار باید فعال کنند']].map(([k, l, d]) => (
-                        <button key={k} type="button" role="radio" aria-checked={s.twofa_mode === k} onClick={() => set('twofa_mode', k)} className={`text-right p-3.5 rounded-2xl border-2 ${s.twofa_mode === k ? 'border-violet-500 bg-grad-soft' : 'glass-soft'}`}>
+                        <button key={k} type="button" role="radio" aria-checked={s.twofa_mode === k} onClick={() => set('twofa_mode', k)} className={`text-right p-3.5 rounded-2xl border-2 duration-300 ${s.twofa_mode === k ? 'border-transparent' : 'glass-soft'}`}>
                             <b className="block text-sm text-slate-800 dark:text-white">{l}</b><span className="text-xs text-slate-500 dark:text-slate-400">{d}</span>
                         </button>
                     ))}
-                </div>
+                </SlideGroup>
                 <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
                     <span className={user.totp_enabled ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>{user.totp_enabled ? '✓ برای حساب شما فعال است' : 'برای حساب شما فعال نیست'}</span>
                     {s.twofa_mode !== 'off' && <button type="button" onClick={onOpenSecurity} className="glass-soft border px-3 py-1.5 rounded-lg font-semibold">مدیریت ۲FA حساب من</button>}

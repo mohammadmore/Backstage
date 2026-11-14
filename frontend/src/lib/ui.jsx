@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { NumInput } from '../components/NumInput';
 import JalaliDatePicker from '../components/JalaliDatePicker';
+import { Fade } from './motion';
 
 // ---------------------------------------------------------------
 // سیستم پیام (Toast)، پنجره تایید و فرم ورودی، و نوار پیشرفت سراسری
@@ -15,14 +16,29 @@ const set = (patch) => { state = { ...state, ...patch }; emit(); };
 /** type: success | error | info | warning */
 export function toast(message, type = 'success', ms) {
   const id = ++seq;
-  set({ toasts: [...state.toasts, { id, message, type }].slice(-4) });
+  const live = state.toasts.filter((t) => !t.leaving);
+  if (live.length >= 4) dismissToast(live[0].id);
+  set({ toasts: [...state.toasts, { id, message, type }] });
   setTimeout(() => dismissToast(id), ms ?? (type === 'error' ? 6000 : 3000));
 }
-export const dismissToast = (id) => set({ toasts: state.toasts.filter((t) => t.id !== id) });
+// خروج با فید: ابتدا علامت «در حال خروج» و پس از پایان انیمیشن حذف
+const EXIT_MS = 220;
+export const dismissToast = (id) => {
+  if (!state.toasts.some((t) => t.id === id && !t.leaving)) return;
+  set({ toasts: state.toasts.map((t) => (t.id === id ? { ...t, leaving: true } : t)) });
+  setTimeout(() => set({ toasts: state.toasts.filter((t) => t.id !== id) }), EXIT_MS);
+};
 
 const openDialog = (d) => new Promise((resolve) => {
   const id = ++seq;
-  set({ dialogs: [...state.dialogs, { ...d, id, resolve: (v) => { set({ dialogs: state.dialogs.filter((x) => x.id !== id) }); resolve(v); } }] });
+  let done = false;
+  set({ dialogs: [...state.dialogs, { ...d, id, resolve: (v) => {
+    if (done) return;
+    done = true;
+    set({ dialogs: state.dialogs.map((x) => (x.id === id ? { ...x, leaving: true } : x)) });
+    setTimeout(() => set({ dialogs: state.dialogs.filter((x) => x.id !== id) }), EXIT_MS);
+    resolve(v);
+  } }] });
 });
 
 /** @returns {Promise<boolean>} */
@@ -75,8 +91,8 @@ function Dialog({ d }) {
   const inputCls = 'glass w-full border-2 p-3 rounded-xl dark:text-white focus:border-indigo-500';
 
   return (
-    <div className="fixed inset-0 z-[400] glass-overlay flex items-end sm:items-center justify-center sm:p-4 fade-in" onMouseDown={(e) => { if (e.target === e.currentTarget) cancel(); }}>
-      <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby={`dlg-${d.id}`} className="glass-strong w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 sm:p-7">
+    <div className={`fixed inset-0 z-[400] glass-overlay flex items-end sm:items-center justify-center sm:p-4 ${d.leaving ? 'fx-out' : 'fx-dialog-in'}`} onMouseDown={(e) => { if (e.target === e.currentTarget) cancel(); }}>
+      <form onSubmit={submit} role={d.leaving ? undefined : 'dialog'} aria-modal={d.leaving ? undefined : 'true'} aria-hidden={d.leaving || undefined} aria-labelledby={`dlg-${d.id}`} className="glass-strong w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 sm:p-7">
         <h3 id={`dlg-${d.id}`} className="text-lg font-bold text-slate-800 dark:text-white mb-2">{d.title}</h3>
         {d.message && <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line mb-4">{d.message}</p>}
         {d.kind === 'form' && (
@@ -125,11 +141,11 @@ export function UIHost() {
   }, []);
   return (
     <>
-      {!online && (
+      <Fade show={!online}>
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[460] glass-ink rounded-full px-4 py-2 text-xs font-semibold shadow-lg" role="status">
           ⚠ آفلاین هستید — آخرین اطلاعات ذخیره‌شده نمایش داده می‌شود و تغییرات تا اتصال مجدد ارسال نمی‌شوند.
         </div>
-      )}
+      </Fade>
       {/* نوار پیشرفت سراسری هنگام ذخیره */}
       <div className={`fixed top-0 inset-x-0 h-1 z-[500] pointer-events-none transition-opacity ${s.busy ? 'opacity-100' : 'opacity-0'}`} aria-hidden="true">
         <div className="h-full bg-indigo-400 busy-bar" />
@@ -137,7 +153,7 @@ export function UIHost() {
       {s.busy > 0 && <span className="sr-only" role="status">در حال ذخیره...</span>}
       <div className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:left-4 sm:w-96 z-[450] space-y-2 pointer-events-none" aria-live="polite">
         {s.toasts.map((t) => (
-          <div key={t.id} role={t.type === 'error' ? 'alert' : 'status'} className={`pointer-events-auto flex items-start gap-3 px-4 py-3 rounded-2xl shadow-sm text-sm font-semibold leading-relaxed slide-up ${TOAST_STYLE[t.type] || TOAST_STYLE.info}`}>
+          <div key={t.id} role={t.type === 'error' ? 'alert' : 'status'} className={`pointer-events-auto flex items-start gap-3 px-4 py-3 rounded-2xl shadow-sm text-sm font-semibold leading-relaxed ${t.leaving ? 'fx-out' : 'slide-up'} ${TOAST_STYLE[t.type] || TOAST_STYLE.info}`}>
             <span className="flex-1">{t.message}</span>
             <button type="button" onClick={() => dismissToast(t.id)} aria-label="بستن پیام" className="opacity-80 hover:opacity-100">✕</button>
           </div>

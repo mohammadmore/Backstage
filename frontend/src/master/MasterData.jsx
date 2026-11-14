@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { SlideGroup } from '../lib/motion';
 import { api } from '../lib/api';
 import { toPersianNum, isOn, matches, safeJson, ROLE_LABELS } from '../lib/utils';
 import { RatingBadge } from '../components/Stars';
@@ -122,20 +123,20 @@ export default function MasterData({ md, reload, tab = 'categories', onTabChange
 
     return (
         <div className="fade-in max-w-6xl mx-auto pb-20">
-            <div className="glass flex overflow-x-auto gap-2 mb-6 p-2 rounded-2xl border custom-scroll" role="tablist">
+            <SlideGroup className="glass flex overflow-x-auto gap-2 mb-6 p-2 rounded-2xl border custom-scroll" indicatorClass="bg-grad rounded-xl" role="tablist">
                 {MASTER_TABS.map((t) => (
-                    <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => onTabChange(t.id)} className={`whitespace-nowrap px-5 py-2.5 rounded-xl font-semibold text-sm transition-colors ${tab === t.id ? 'bg-grad text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/10'}`}>
+                    <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => onTabChange(t.id)} className={`whitespace-nowrap px-5 py-2.5 rounded-xl font-semibold text-sm transition-colors duration-300 ${tab === t.id ? 'text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/10'}`}>
                         {t.label} <span className="text-xs opacity-70">({toPersianNum((md[{ categories: 'categories', services: 'services', venues: 'venues', orgs: 'organizations', staff: 'staff' }[t.id]] || []).length)})</span>
                     </button>
                 ))}
-            </div>
+            </SlideGroup>
 
             {/* موبایل: فرم به‌صورت پیش‌فرض بسته است تا لیست مستقیم دیده شود */}
             {!showForm && (
                 <button type="button" onClick={() => setFormOpen(true)} className="btn-grad lg:hidden w-full mb-4 text-white py-3.5 rounded-2xl font-bold flex items-center justify-center gap-2"><Icons.Plus /> افزودن {tabInfo.noun} جدید</button>
             )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
+            <div key={tab} className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 fade-in">
                 <div ref={formRef} className={`${showForm ? 'block' : 'hidden'} glass lg:block lg:col-span-5 p-5 md:p-7 rounded-3xl border h-fit lg:sticky lg:top-24 max-h-none lg:max-h-[85vh] lg:overflow-y-auto custom-scroll scroll-mt-24`}>
                     <div className="flex justify-between items-center mb-5 border-b dark:border-white/10 pb-4">
                         <h2 className={`font-bold text-lg ${editItem ? 'text-blue-600 dark:text-blue-400' : 'text-indigo-900 dark:text-indigo-300'}`}>{editItem ? `ویرایش «${editItem.name || editItem.full_name}»` : `افزودن ${tabInfo.noun} جدید`}</h2>

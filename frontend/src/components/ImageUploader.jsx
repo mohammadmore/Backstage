@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { Fade } from '../lib/motion';
 import { Icons } from './Icons';
 import ImageCropper from './ImageCropper';
 import { toast } from '../lib/ui';
@@ -46,7 +47,7 @@ export default function ImageUploader({ value, onChange, type, placeholder }) {
                 </button>
             )}
             <input ref={inputRef} type="file" accept="image/*" onChange={(e) => { readFile(e.target.files[0]); e.target.value = null; }} className="hidden" aria-hidden="true" tabIndex={-1} />
-            {rawImage && <ImageCropper src={rawImage} type={type} onComplete={(b64) => { onChange(b64); setRawImage(null); }} onCancel={() => setRawImage(null)} />}
+            <Fade show={!!rawImage}>{() => <ImageCropper src={rawImage} type={type} onComplete={(b64) => { onChange(b64); setRawImage(null); }} onCancel={() => setRawImage(null)} />}</Fade>
         </div>
     );
 }

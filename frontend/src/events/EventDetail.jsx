@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { SlideGroup, Fade } from '../lib/motion';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api';
 import { toPersianNum, toJalaliDate, toJalaliDateTime, parseDate, isOn, exportToCSV, formatMoney, statusInfo, EVENT_STATUS, TIMINGS, detectPhase } from '../lib/utils';
@@ -358,26 +359,26 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                 </div>
             </div>
 
-            <div className="flex gap-1 mb-5 border-b-2 border-violet-200/60 dark:border-white/10 overflow-x-auto custom-scroll" role="tablist">
+            <SlideGroup className="flex gap-1 mb-5 border-b-2 border-violet-200/60 dark:border-white/10 overflow-x-auto custom-scroll" indicatorClass="bg-grad rounded-t-xl" role="tablist">
                 {DETAIL_TABS.map(t => (
-                    <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => onTabChange(t.id)} className={`px-5 py-2.5 rounded-t-xl font-semibold whitespace-nowrap transition-colors ${tab === t.id ? 'bg-grad text-white' : 'text-slate-600 dark:text-slate-400 hover:bg-white/60 dark:hover:bg-white/10'}`}>{t.label}{t.id === 'team' && delegations.length > 0 ? ` (${toPersianNum(delegations.length)})` : ''}{t.id === 'guests' && Number(data.guest_stats?.total) > 0 ? ` (${toPersianNum(data.guest_stats.checked_in || 0)}/${toPersianNum(data.guest_stats.total)})` : ''}</button>
+                    <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => onTabChange(t.id)} className={`px-5 py-2.5 rounded-t-xl font-semibold whitespace-nowrap transition-colors duration-300 ${tab === t.id ? 'text-white' : 'text-slate-600 dark:text-slate-400 hover:bg-white/60 dark:hover:bg-white/10'}`}>{t.label}{t.id === 'team' && delegations.length > 0 ? ` (${toPersianNum(delegations.length)})` : ''}{t.id === 'guests' && Number(data.guest_stats?.total) > 0 ? ` (${toPersianNum(data.guest_stats.checked_in || 0)}/${toPersianNum(data.guest_stats.total)})` : ''}</button>
                 ))}
-            </div>
+            </SlideGroup>
 
             {tab === 'operations' && (
                 <div className="fade-in">
-                    <div className="glass flex flex-wrap gap-2 mb-5 p-2 rounded-2xl border" role="group" aria-label="فاز">
+                    <SlideGroup className="glass flex flex-wrap gap-2 mb-5 p-2 rounded-2xl border" indicatorClass="bg-grad rounded-xl" role="group" aria-label="فاز">
                         {kanbanCols.map(col => {
                             const list = tasksByTiming[col] || [];
                             const done = list.filter(t => isOn(t.is_done)).length;
                             return (
-                                <button key={col} type="button" aria-pressed={activePhase === col} onClick={() => setActivePhase(col)} className={`flex-1 min-w-[120px] py-2.5 px-3 rounded-xl text-sm font-semibold transition-colors ${activePhase === col ? 'bg-grad text-white' : 'glass-soft text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/10 border'}`}>
+                                <button key={col} type="button" aria-pressed={activePhase === col} onClick={() => setActivePhase(col)} className={`flex-1 min-w-[120px] py-2.5 px-3 rounded-xl text-sm font-semibold transition-colors duration-300 border ${activePhase === col ? 'text-white border-transparent' : 'glass-soft text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/10 border'}`}>
                                     {col}{col === currentPhase && <span className="mr-1 text-[10px] bg-red-500 text-white px-1.5 py-0.5 rounded">الان</span>}
                                     <span className="block text-xs opacity-75 font-normal mt-0.5">{toPersianNum(done)}/{toPersianNum(list.length)} انجام شده</span>
                                 </button>
                             );
                         })}
-                    </div>
+                    </SlideGroup>
 
                     <div className="glass-soft border-2 border-violet-200/60 dark:border-white/10 rounded-3xl p-3 sm:p-6 min-h-[40vh]">
                         <div className="flex justify-between items-center mb-4 gap-3">
@@ -385,7 +386,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                             <button type="button" disabled={!access.tasks} onClick={addQuickTask} className="text-indigo-700 dark:text-indigo-300 font-semibold px-4 py-2 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 whitespace-nowrap bg-grad-soft">+ تسک آزاد</button>
                         </div>
 
-                        <ul className="space-y-3">
+                        <ul key={activePhase} className="space-y-3 fade-in">
                             {(tasksByTiming[activePhase] || []).length === 0 && <li className="text-center py-10 text-slate-500">هیچ وظیفه‌ای در این فاز ثبت نشده است.</li>}
                             {(tasksByTiming[activePhase] || []).map(t => {
                                 const locked = isLocked(t);
@@ -601,7 +602,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
 
             {tab === 'files' && <div className="glass rounded-3xl border p-5 sm:p-7 fade-in"><ExtrasPanel eventId={eventId} tasks={tasks} currentUserId={user?.id} onChanged={loadData} /></div>}
 
-            {extrasTask && <TaskExtrasModal eventId={eventId} task={extrasTask} currentUserId={user?.id} onClose={() => setExtrasTask(null)} onChanged={loadData} />}
+            <Fade show={!!extrasTask}>{() => <TaskExtrasModal eventId={eventId} task={extrasTask} currentUserId={user?.id} onClose={() => setExtrasTask(null)} onChanged={loadData} />}</Fade>
 
             {tab === 'logs' && (
                 <div className={`${card} p-5 md:p-7 fade-in h-[70vh] flex flex-col`}>
@@ -631,7 +632,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                 </div>
             )}
 
-            {editModal && (
+            <Fade show={editModal}>{() => (
                 <div className="fixed inset-0 z-[200] glass-overlay flex justify-center items-end sm:items-center sm:p-6 fade-in" role="dialog" aria-modal="true" aria-labelledby="edit-ev-title">
                     <div className="glass-strong w-full sm:max-w-md p-6 sm:p-7 rounded-t-3xl sm:rounded-3xl max-h-full overflow-y-auto custom-scroll">
                         <h2 id="edit-ev-title" className="text-xl font-bold text-slate-800 dark:text-white mb-5 border-b dark:border-white/10 pb-3">ویرایش اطلاعات پایه</h2>
@@ -675,7 +676,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                         </div>
                     </div>
                 </div>
-            )}
+            )}</Fade>
         </div>
     );
 }

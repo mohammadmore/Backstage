@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { SlideGroup } from '../lib/motion';
 import { api } from '../lib/api';
 import { toPersianNum, toJalaliDate, toJalaliDateTime, statusInfo, EVENT_STATUS, matches, parseDate, PAY_STATUS, dueLabel } from '../lib/utils';
 import { toast, confirmDialog, formDialog } from '../lib/ui';
@@ -130,13 +131,13 @@ export default function EventDashboard({ onOpen, onNewEvent, refreshKey, user })
                     <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"><Icons.Search /></span>
                     <input type="search" aria-label="جستجوی رویداد" placeholder="جستجو در عنوان، سازمان، مکان یا شماره پرونده..." value={query} onChange={e => setQuery(e.target.value)} className="glass-field w-full border-2 pr-10 pl-3 py-2.5 rounded-xl dark:text-white focus:border-indigo-500" />
                 </div>
-                <div className="flex gap-2 overflow-x-auto custom-scroll pb-1 min-w-0" role="group" aria-label="فیلتر وضعیت">
+                <SlideGroup className="flex gap-2 overflow-x-auto custom-scroll pb-1 min-w-0" indicatorClass="bg-grad rounded-xl" role="group" aria-label="فیلتر وضعیت">
                     {filters.map(fx => (
-                        <button key={fx.id} type="button" aria-pressed={filter === fx.id} hidden={fx.archive && !archCount.archived && !isArchive} onClick={() => setFilter(fx.id)} className={`whitespace-nowrap px-3.5 py-2 rounded-xl text-sm font-semibold border transition-colors ${filter === fx.id ? 'bg-grad text-white border-transparent' : 'glass text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/10'}`}>
+                        <button key={fx.id} type="button" aria-pressed={filter === fx.id} hidden={fx.archive && !archCount.archived && !isArchive} onClick={() => setFilter(fx.id)} className={`whitespace-nowrap px-3.5 py-2 rounded-xl text-sm font-semibold border transition-colors duration-300 ${filter === fx.id ? 'text-white border-transparent' : 'glass text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/10'}`}>
                             {fx.label} <span className="opacity-70 text-xs">{toPersianNum(countFor(fx))}</span>
                         </button>
                     ))}
-                </div>
+                </SlideGroup>
                 <select aria-label="مرتب‌سازی" value={sort} onChange={e => setSort(e.target.value)} className="glass-field border-2 px-3 py-2 rounded-xl dark:text-white text-sm">
                     {Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>مرتب‌سازی: {v.label}</option>)}
                 </select>

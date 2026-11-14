@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { Fade } from '../lib/motion';
 import { Icons } from './Icons';
 import { toPersianNum, toJalaliDateTime } from '../lib/utils';
 
@@ -39,8 +40,8 @@ export default function NotificationPanel({ notifs, onRead, onReadAll, onOpen, r
                 <Icons.Bell />
                 {count > 0 && <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] font-bold min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center">{toPersianNum(count > 99 ? '99+' : count)}</span>}
             </button>
-            {open && (
-                <div className="glass absolute left-0 top-12 w-[calc(100vw-2rem)] max-w-[420px] rounded-2xl z-50 border fade-in text-slate-800 dark:text-slate-100" role="region" aria-label="اعلان‌ها">
+            <Fade show={open}>{() => (
+                <div className="glass absolute left-0 top-12 w-[calc(100vw-2rem)] max-w-[420px] rounded-2xl z-50 border text-slate-800 dark:text-slate-100" role="region" aria-label="اعلان‌ها">
                     <div className="flex justify-between items-center px-4 py-3 border-b dark:border-white/10">
                         <h2 className="font-bold">اعلان‌ها {count > 0 && <span className="text-sm font-normal text-slate-500">({toPersianNum(count)})</span>}</h2>
                         <div className="flex items-center gap-2">
@@ -71,7 +72,7 @@ export default function NotificationPanel({ notifs, onRead, onReadAll, onOpen, r
                         })}
                     </ul>
                 </div>
-            )}
+            )}</Fade>
         </div>
     );
 }

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { SlideGroup } from '../lib/motion';
 import { api } from '../lib/api';
 import { toast, confirmDialog } from '../lib/ui';
 import { toPersianNum, formatMoney, g2j, JALALI_MONTHS, EVENT_STATUS, exportToCSV, ymd, toJalaliDate } from '../lib/utils';
@@ -114,12 +115,12 @@ export default function ReportsPage({ user }) {
             </div>
 
             {user.perms.payouts && (
-                <div className="flex gap-1 glass border rounded-2xl p-1 w-fit" role="tablist">
-                    {[['overview', 'خلاصه عملکرد'], ['payouts', 'تسویه نیروها']].map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`px-4 py-2 rounded-xl text-sm font-semibold ${tab === k ? 'bg-grad text-white' : 'text-slate-600 dark:text-slate-300'}`}>{l}</button>)}
-                </div>
+                <SlideGroup className="flex gap-1 glass border rounded-2xl p-1 w-fit" indicatorClass="bg-grad rounded-xl" role="tablist">
+                    {[['overview', 'خلاصه عملکرد'], ['payouts', 'تسویه نیروها']].map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`px-4 py-2 rounded-xl text-sm font-semibold duration-300 ${tab === k ? 'text-white' : 'text-slate-600 dark:text-slate-300'}`}>{l}</button>)}
+                </SlideGroup>
             )}
 
-            {tab === 'payouts' ? (
+            <div key={tab} className="fade-in">{tab === 'payouts' ? (
                 payouts === null ? <p className="text-center py-10 text-slate-500 pulse-text">در حال بارگذاری...</p> : (
                     <div className="space-y-3">
                         <div className="flex flex-wrap justify-between items-center gap-2">
@@ -177,7 +178,7 @@ export default function ReportsPage({ user }) {
                         </section>
                     )}
                 </>
-            )}
+            )}</div>
         </div>
     );
 }

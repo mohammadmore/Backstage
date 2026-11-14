@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Fade } from '../lib/motion';
 import { api } from '../lib/api';
 import { toPersianNum, toJalaliDateTime, isOn, parseDate, detectPhase, isEventOver, TIMINGS, isOverdue, dueLabel } from '../lib/utils';
 import { navigate } from '../lib/router';
@@ -199,7 +200,7 @@ export default function StaffDashboard({ user, onLogout, onChangePassword, onSec
                     </div>
                 )}
             </main>
-            {extras && <TaskExtrasModal eventId={extras.eventId} task={extras.task} currentUserId={user.id} onClose={() => setExtras(null)} onChanged={loadTasks} />}
+            <Fade show={!!extras}>{() => <TaskExtrasModal eventId={extras.eventId} task={extras.task} currentUserId={user.id} onClose={() => setExtras(null)} onChanged={loadTasks} />}</Fade>
         </div>
     );
 }

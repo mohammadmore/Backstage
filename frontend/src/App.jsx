@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
+import { Fade, SlideGroup, fadeTheme } from './lib/motion';
 import { api, setUnauthorizedHandler } from './lib/api';
 import { toPersianNum, applyTheme, currentTheme } from './lib/utils';
 import { toast, confirmDialog } from './lib/ui';
@@ -67,16 +69,21 @@ export default function App() {
     const loadMd = () => api('get_master_data').then((res) => { if (res) setMd(res); });
     const fetchNotifs = async () => { const res = await api('get_notifications', null, {}, { silent: true }); if (res) setNotifs(res); };
 
+    // تغییر پوسته همیشه با فید
+    const changeTheme = (t) => {
+        if (t === currentTheme()) { setTheme(t); return; }
+        fadeTheme(() => { flushSync(() => setTheme(t)); applyTheme(t); });
+    };
     const toggleTheme = async () => {
         const t = theme === 'light' ? 'dark' : 'light';
-        setTheme(t); applyTheme(t);
+        changeTheme(t);
         if (user) await api('update_theme', { theme: t }, {}, { silent: true });
     };
 
     useEffect(() => {
         if (!user) return;
         const t = user.theme_pref === 'dark' ? 'dark' : 'light';
-        setTheme(t); applyTheme(t);
+        changeTheme(t);
         if (user.is_office && !user.must_change_password && !user.must_setup_2fa) {
             loadMd(); fetchNotifs();
             const i = setInterval(() => { if (!document.hidden) fetchNotifs(); }, 15000);
@@ -161,7 +168,7 @@ export default function App() {
     if (!user) return (
         <div className="flex items-center justify-center min-h-screen px-4">
             <div className="absolute top-4 left-4">
-                <button type="button" onClick={() => { const t = theme === 'light' ? 'dark' : 'light'; setTheme(t); applyTheme(t); }} className="glass p-2.5 text-violet-700 dark:text-violet-200 rounded-full border" aria-label={theme === 'dark' ? 'پوسته روشن' : 'پوسته تیره'}>{theme === 'dark' ? <Icons.Sun /> : <Icons.Moon />}</button>
+                <button type="button" onClick={() => changeTheme(theme === 'light' ? 'dark' : 'light')} className="glass p-2.5 text-violet-700 dark:text-violet-200 rounded-full border" aria-label={theme === 'dark' ? 'پوسته روشن' : 'پوسته تیره'}>{theme === 'dark' ? <Icons.Sun /> : <Icons.Moon />}</button>
             </div>
             <main className="glass grad-top p-8 sm:p-10 rounded-[2rem] w-full max-w-md text-center fade-in border">
                 <div className="w-16 h-16 text-indigo-600 dark:text-indigo-400 rounded-full flex items-center justify-center mx-auto mb-4 bg-grad-soft"><Icons.Tent /></div>
@@ -185,9 +192,9 @@ export default function App() {
 
     const overlays = (
         <>
-            {showSecurity && <SecurityModal user={user} onDone={(u) => u && setUser(u)} onClose={() => setShowSecurity(false)} />}
-            {showPwd && <ChangePassword user={user} onDone={(u) => { setShowPwd(false); if (u) setUser(u); }} onCancel={() => setShowPwd(false)} />}
-            {sessionExpired && (
+            <Fade show={showSecurity}>{() => <SecurityModal user={user} onDone={(u) => u && setUser(u)} onClose={() => setShowSecurity(false)} />}</Fade>
+            <Fade show={showPwd}>{() => <ChangePassword user={user} onDone={(u) => { setShowPwd(false); if (u) setUser(u); }} onCancel={() => setShowPwd(false)} />}</Fade>
+            <Fade show={sessionExpired}>{() => (
                 <div className="fixed inset-0 z-[380] glass-overlay flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="relogin-title">
                     <div className="glass-strong grad-top p-7 rounded-3xl w-full max-w-sm text-center">
                         <h2 id="relogin-title" className="text-lg font-bold text-slate-800 dark:text-white mb-2">نشست شما منقضی شده است</h2>
@@ -196,7 +203,7 @@ export default function App() {
                         <button type="button" onClick={logout} className="w-full mt-2 py-2 text-sm text-slate-500 dark:text-slate-400 font-semibold">خروج کامل</button>
                     </div>
                 </div>
-            )}
+            )}</Fade>
         </>
     );
 
@@ -217,7 +224,7 @@ export default function App() {
     const detailId = section === 'events' && sub && /^\d+$/.test(sub) ? Number(sub) : null;
     const detailTab = DETAIL_TABS.some(t => t.id === sub2) ? sub2 : 'operations';
     const masterTab = MASTER_TABS.some(t => t.id === sub) ? sub : 'categories';
-    const navBtn = (active) => `px-4 py-2 rounded-lg font-semibold text-sm transition-colors ${active ? 'bg-white text-violet-700 shadow-sm' : 'on-nav'}`;
+    const navBtn = (active) => `px-4 py-2 rounded-lg font-semibold text-sm transition-colors duration-300 ${active ? 'text-violet-700' : 'on-nav'}`;
 
     const delegationActions = (n) => (n.type === 'delegation' && n.deleg_status === 'pending' && n.from_name) ? (
         <div className="flex gap-2 mt-3 pt-3 border-t border-blue-200/60 dark:border-blue-700/50">
@@ -231,9 +238,9 @@ export default function App() {
             <header className="glass-nav text-white px-4 flex justify-between items-center z-40 sticky top-0 h-[72px] sm:h-[76px] gap-2">
                 <div className="flex items-center gap-5">
                     <a href="#/events" className="font-bold text-lg flex items-center gap-2" aria-label="ای‌ونت مستر - رویدادها"><span className="text-white bg-white/20 p-1.5 rounded-lg"><Icons.Tent /></span> <span className="hidden sm:block">ای‌ونت مستر</span></a>
-                    <nav className="hidden md:flex gap-1 p-1 rounded-xl bg-white/15" aria-label="بخش‌ها">
+                    <SlideGroup as="nav" className="hidden md:flex gap-1 p-1 rounded-xl bg-white/15" indicatorClass="bg-white rounded-lg shadow-sm" aria-label="بخش‌ها">
                         {navItems.map(n => <a key={n.v} href={n.href} aria-current={view === n.v ? 'page' : undefined} className={navBtn(view === n.v)}>{n.label}</a>)}
-                    </nav>
+                    </SlideGroup>
                 </div>
                 <div className="flex items-center gap-1.5 sm:gap-2">
                     <NotificationPanel onRefresh={fetchNotifs} notifs={notifs} onRead={markNotifRead} onReadAll={markAllRead} onOpen={(evId) => navigate(`events/${evId}`)} renderActions={delegationActions} />
@@ -247,9 +254,9 @@ export default function App() {
                     <button type="button" onClick={logout} className="text-white font-semibold bg-white/15 border border-white/25 px-3 py-2 rounded-lg hover:bg-red-500 hover:border-red-500 text-sm">خروج</button>
                 </div>
             </header>
-            <nav className="glass-nav md:hidden flex p-2 gap-1.5 z-30 relative overflow-x-auto" aria-label="بخش‌ها">
-                {navItems.map(n => <a key={n.v} href={n.href} aria-current={view === n.v ? 'page' : undefined} className={`flex-1 whitespace-nowrap text-center py-2.5 px-2 rounded-xl font-semibold text-sm ${view === n.v ? 'bg-white text-violet-700' : 'bg-white/15 text-white'}`}>{n.label}</a>)}
-            </nav>
+            <SlideGroup as="nav" className="glass-nav md:hidden flex p-2 gap-1.5 z-30 overflow-x-auto" indicatorClass="bg-white rounded-xl" aria-label="بخش‌ها">
+                {navItems.map(n => <a key={n.v} href={n.href} aria-current={view === n.v ? 'page' : undefined} className={`flex-1 whitespace-nowrap text-center py-2.5 px-2 rounded-xl font-semibold text-sm transition-colors duration-300 ${view === n.v ? 'text-violet-700' : 'bg-white/15 text-white'}`}>{n.label}</a>)}
+            </SlideGroup>
 
             <main className="flex-1 w-full max-w-[100rem] mx-auto relative p-4 md:p-8 pt-0 md:pt-0">
                 {view === 'CALENDAR' && <CalendarPage />}
@@ -260,7 +267,7 @@ export default function App() {
                 {view === 'EVENTS' && detailId && <EventDetail key={detailId} eventId={detailId} md={md} user={user} tab={detailTab} onTabChange={(t) => navigate(`events/${detailId}/${t}`, { replace: true })} onBack={() => navigate('events')} />}
                 {view === 'MASTER' && <div className="mt-6"><MasterData md={md} reload={loadMd} tab={masterTab} onTabChange={(t) => navigate(`master/${t}`, { replace: true })} /></div>}
             </main>
-            {wizardOpen && <EventCreate md={md} user={user} registerGuard={(fn) => { wizardGuard.current = fn; }} onClose={closeWizard} onDone={() => { wizardGuard.current = null; setWizardOpen(false); setEventsKey(k => k + 1); navigate('events', { replace: true }); }} />}
+            <Fade show={wizardOpen}>{() => <EventCreate md={md} user={user} registerGuard={(fn) => { wizardGuard.current = fn; }} onClose={closeWizard} onDone={() => { wizardGuard.current = null; setWizardOpen(false); setEventsKey(k => k + 1); navigate('events', { replace: true }); }} />}</Fade>
             {overlays}
         </div>
     );
