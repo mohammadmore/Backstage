@@ -5,10 +5,10 @@
 // - چند API خواندنی (وظایف من، اعلان‌ها، مهمانان): اول شبکه، در صورت قطعی آخرین پاسخ
 // - هیچ درخواست تغییری (POST) کش نمی‌شود
 // ---------------------------------------------------------------
-const VERSION = 'evm-v3';
+const VERSION = 'evm-v4';
 const SHELL = `${VERSION}-shell`;
 const API = `${VERSION}-api`;
-const OFFLINE_ACTIONS = ['me', 'get_my_tasks', 'get_notifications', 'get_guests'];
+const OFFLINE_ACTIONS = ['me', 'get_branding', 'get_my_tasks', 'get_notifications', 'get_guests'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(['./', 'index.html', 'manifest.webmanifest', 'theme-init.js', 'icons/icon-192.png'])).then(() => self.skipWaiting()));

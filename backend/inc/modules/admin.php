@@ -19,7 +19,57 @@ $ROUTES += [
     'backup_create'       => ['h_backup_create', 'admin', 'POST'],
     'backup_download'     => ['h_backup_download', 'admin', 'GET'],
     'backup_delete'       => ['h_backup_delete', 'admin', 'POST'],
+    'get_branding'        => ['h_get_branding', 'public', 'GET'],
+    'manifest'            => ['h_manifest', 'public', 'GET'],
 ];
+
+const DEFAULT_SYSTEM_NAME = 'ای‌ونت مستر';
+
+/** نام و لوگوی سیستم و استودیو (عمومی: صفحه ورود و پورتال کارفرما هم لازم دارند) */
+function branding(): array
+{
+    $name = trim((string)get_setting('system_name', ''));
+    return [
+        'system_name' => $name !== '' ? $name : DEFAULT_SYSTEM_NAME,
+        'system_logo' => (string)get_setting('system_logo', ''),
+        'studio_name' => (string)get_setting('company_name', ''),
+        'studio_logo' => (string)get_setting('studio_logo', ''),
+    ];
+}
+
+function h_get_branding(): array
+{
+    return branding();
+}
+
+/** مانیفست PWA پویا: نام و آیکون برنامه نصب‌شده از تنظیمات */
+function h_manifest(): array
+{
+    $b = branding();
+    $icons = [
+        ['src' => 'icons/icon-192.png', 'sizes' => '192x192', 'type' => 'image/png'],
+        ['src' => 'icons/icon-512.png', 'sizes' => '512x512', 'type' => 'image/png'],
+        ['src' => 'icons/maskable-512.png', 'sizes' => '512x512', 'type' => 'image/png', 'purpose' => 'maskable'],
+    ];
+    if (is_own_upload($b['system_logo'])) {
+        $info = @getimagesize(dirname(__DIR__, 2) . '/' . $b['system_logo']);
+        $sz = $info ? $info[0] . 'x' . $info[1] : 'any';
+        array_unshift($icons, ['src' => $b['system_logo'], 'sizes' => $sz, 'type' => $info['mime'] ?? 'image/png', 'purpose' => 'any']);
+    }
+    header('Content-Type: application/manifest+json; charset=utf-8');
+    header('Cache-Control: no-cache');
+    echo json_encode([
+        'name' => $b['system_name'],
+        'short_name' => mb_substr($b['system_name'], 0, 20),
+        'description' => 'مدیریت رویداد، وظایف، مالی و پذیرش مهمانان',
+        'lang' => 'fa', 'dir' => 'rtl',
+        'start_url' => './', 'scope' => './',
+        'display' => 'standalone', 'orientation' => 'portrait',
+        'background_color' => '#f3e8ff', 'theme_color' => '#8b5cf6',
+        'icons' => $icons,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    return ['__raw' => true];
+}
 
 const SETTING_KEYS = [
     'twofa_mode' => ['off', 'optional', 'required_office'],
@@ -30,6 +80,7 @@ const SETTING_KEYS = [
     'backup_auto' => 'bool', 'backup_keep' => 'int',
     'archive_after_days' => 'days',
     'company_name' => 'str',
+    'system_name' => 'str', 'system_logo' => 'image', 'studio_logo' => 'image',
 ];
 
 function h_get_settings(): array
@@ -62,6 +113,14 @@ function h_save_settings(array $in, array $user): array
         elseif ($type === 'int') $v = (string)max(1, min(90, (int)to_en_digits((string)$v)));
         elseif ($type === 'days') $v = (string)max(0, min(365, (int)to_en_digits((string)$v)));
         elseif ($type === 'hour') $v = (string)max(0, min(23, (int)to_en_digits((string)$v)));
+        elseif ($type === 'image') {
+            // لوگو: data URL جدید ذخیره می‌شود، رشته خالی حذف، همان مسیر قبلی بدون تغییر
+            $old = (string)get_setting($k, '');
+            [$v, $del] = process_image($v, $k, $old, true);
+            set_setting($k, (string)$v);
+            if ($del && $del !== $v) delete_upload($del);
+            continue;
+        }
         elseif ($type === 'secret') { $v = trim((string)$v); if ($v === '' || str_starts_with($v, '••••')) continue; if (mb_strlen($v) > 200) throw new ApiError('کلید API بیش از حد طولانی است.'); }
         else $v = in_str($in, $k, 100);
         // مدیری که خودش ۲FA ندارد نمی‌تواند آن را برای همه اجباری کند (قفل شدن حساب)
@@ -76,7 +135,7 @@ function h_sms_test(array $in): array
     $phone = normalize_mobile((string)($in['phone'] ?? ''));
     if (!$phone) throw new ApiError('شماره موبایل معتبر نیست (مثال: ۰۹۱۲۱۲۳۴۵۶۷).');
     if (sms_provider() === 'none') throw new ApiError('ابتدا سرویس پیامک را انتخاب و ذخیره کنید.');
-    [$ok, $err] = sms_send_now($phone, 'پیامک آزمایشی سامانه ای‌ونت مستر');
+    [$ok, $err] = sms_send_now($phone, 'پیامک آزمایشی سامانه ' . branding()['system_name']);
     q('INSERT INTO sms_queue (phone, message, status, error, attempts, sent_at) VALUES (?, ?, ?, ?, 1, ?)', [$phone, 'پیامک آزمایشی', $ok ? 'sent' : 'failed', $err, $ok ? date('Y-m-d H:i:s') : null]);
     if (!$ok) throw new ApiError('ارسال ناموفق: ' . $err);
     return ['success' => true, 'mode' => sms_provider()];

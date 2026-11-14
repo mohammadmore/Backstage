@@ -4,6 +4,8 @@ import { api, apiUrl } from '../lib/api';
 import { toast, confirmDialog, formDialog } from '../lib/ui';
 import { toPersianNum, toJalaliDateTime, fileSize, ROLE_LABELS } from '../lib/utils';
 import { Icons } from '../components/Icons';
+import ImageUploader from '../components/ImageUploader';
+import { loadBranding, DEFAULT_SYSTEM_NAME } from '../lib/branding';
 
 const Section = ({ title, desc, children }) => (
     <section className="glass border rounded-3xl p-5 sm:p-6">
@@ -37,11 +39,11 @@ export default function SettingsPage({ user, onOpenSecurity }) {
     const set = (k, v) => { setS({ ...s, [k]: v }); setDirty(true); };
     const save = async () => {
         const payload = {};
-        ['twofa_mode', 'sms_provider', 'sms_sender', 'sms_signature', 'sms_api_key', 'reminder_hour', 'backup_auto', 'backup_keep', 'archive_after_days', 'company_name',
+        ['twofa_mode', 'sms_provider', 'sms_sender', 'sms_signature', 'sms_api_key', 'reminder_hour', 'backup_auto', 'backup_keep', 'archive_after_days', 'company_name', 'system_name', 'system_logo', 'studio_logo',
             ...Object.keys(s.sms_events).map(k => 'sms_on_' + k)].forEach(k => { if (s[k] !== undefined && s[k] !== null) payload[k] = typeof s[k] === 'boolean' ? s[k] : String(s[k]); });
         Object.keys(s.sms_events).forEach(k => { payload['sms_on_' + k] = s['sms_on_' + k] === true || s['sms_on_' + k] === '1'; });
         payload.backup_auto = s.backup_auto === true || s.backup_auto === '1';
-        if (await api('save_settings', payload)) { toast('تنظیمات ذخیره شد.'); load(); }
+        if (await api('save_settings', payload)) { toast('تنظیمات ذخیره شد.'); load(); loadBranding(); }
     };
     const testSms = async () => {
         if (dirty) return toast('ابتدا تنظیمات را ذخیره کنید.', 'warning');
@@ -59,6 +61,25 @@ export default function SettingsPage({ user, onOpenSecurity }) {
                 <div><h1 className="text-xl sm:text-2xl font-bold text-slate-800 dark:text-white">تنظیمات سیستم</h1><p className="text-sm text-slate-500 dark:text-slate-400 mt-1">فقط برای مدیر کل</p></div>
                 <button type="button" disabled={!dirty} onClick={save} className="btn-grad px-6 py-3 rounded-xl font-bold disabled:opacity-40">ذخیره تغییرات</button>
             </div>
+
+            <Section title="برند و هویت" desc="نام و لوگوی سیستم در صفحه ورود، نوار بالا، عنوان و آیکون تب مرورگر و برنامه نصب‌شده روی گوشی نمایش داده می‌شود. نام و لوگوی استودیو روی پیش‌فاکتور چاپی، پورتال کارفرما و کارت مهمانان می‌آید. بعد از تغییر، «ذخیره تغییرات» را بزنید.">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    <div>
+                        <label className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5" htmlFor="brand-system-name">نام سیستم</label>
+                        <input id="brand-system-name" value={s.system_name || ''} maxLength={60} onChange={e => set('system_name', e.target.value)} placeholder={DEFAULT_SYSTEM_NAME} className="glass-field w-full border-2 p-3 rounded-xl mb-3" />
+                        <span className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">لوگوی سیستم</span>
+                        <ImageUploader type="brand" value={s.system_logo || ''} onChange={v => set('system_logo', v)} placeholder="آپلود لوگوی سیستم" />
+                        <p className="text-xs text-slate-500 dark:text-slate-400 -mt-2">بهترین نتیجه: تصویر مربعی PNG با پس‌زمینه شفاف. خالی بماند = آیکون پیش‌فرض.</p>
+                    </div>
+                    <div>
+                        <label className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5" htmlFor="brand-studio-name">نام استودیو</label>
+                        <input id="brand-studio-name" value={s.company_name || ''} maxLength={100} onChange={e => set('company_name', e.target.value)} placeholder="مثلاً: استودیو آوا" className="glass-field w-full border-2 p-3 rounded-xl mb-3" />
+                        <span className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">لوگوی استودیو</span>
+                        <ImageUploader type="brand" value={s.studio_logo || ''} onChange={v => set('studio_logo', v)} placeholder="آپلود لوگوی استودیو" />
+                        <p className="text-xs text-slate-500 dark:text-slate-400 -mt-2">لوگوهای افقی (عریض) هم بدون برش نمایش داده می‌شوند.</p>
+                    </div>
+                </div>
+            </Section>
 
             <Section title="ورود دومرحله‌ای (اختیاری)" desc="با فعال‌سازی، کاربران علاوه بر رمز عبور یک کد ۶ رقمی از برنامه احراز هویت گوشی (Google Authenticator و مشابه) وارد می‌کنند.">
                 <SlideGroup className="grid sm:grid-cols-3 gap-2" indicatorClass="border-2 border-violet-500 bg-grad-soft rounded-2xl" role="radiogroup" aria-label="حالت ورود دومرحله‌ای">

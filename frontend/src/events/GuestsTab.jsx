@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useBranding } from '../lib/branding';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api';
 import { toast, confirmDialog, formDialog } from '../lib/ui';
@@ -115,6 +116,7 @@ export default function GuestsTab({ eventId, eventTitle }) {
 
 /** کارت‌های ورود قابل چاپ (۸ کارت در هر صفحه A4) */
 function BadgePrint({ items, eventTitle }) {
+    const brand = useBranding();
     const [host] = useState(() => { let el = document.getElementById('print-area'); if (!el) { el = document.createElement('div'); el.id = 'print-area'; document.body.appendChild(el); } return el; });
     return createPortal(
         <div dir="rtl" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6mm', fontFamily: 'Vazirmatn, tahoma' }}>
@@ -122,6 +124,7 @@ function BadgePrint({ items, eventTitle }) {
                 <div key={g.id} style={{ border: '1px solid #c4b5fd', borderRadius: 12, padding: '5mm', height: '62mm', display: 'flex', gap: '4mm', alignItems: 'center', breakInside: 'avoid', borderTop: '6px solid #8b5cf6' }}>
                     <img src={g.qr} alt="" style={{ width: '34mm', height: '34mm' }} />
                     <div>
+                        {brand.studio_logo && <img src={brand.studio_logo} alt="" style={{ height: '8mm', maxWidth: '30mm', objectFit: 'contain', display: 'block', marginBottom: '1.5mm' }} />}
                         <div style={{ fontSize: 10, color: '#6b7280' }}>{eventTitle}</div>
                         <div style={{ fontSize: 17, fontWeight: 700, margin: '2mm 0' }}>{toPersianNum(g.full_name)}</div>
                         {g.organization && <div style={{ fontSize: 11 }}>{g.organization}</div>}

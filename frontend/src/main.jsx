@@ -5,6 +5,9 @@ import './index.css';
 import App from './App';
 import { AppErrorBoundary } from './components/ErrorBoundary';
 import { UIHost } from './lib/ui';
+import { loadBranding } from './lib/branding';
+
+loadBranding();
 
 ReactDOM.createRoot(document.getElementById('root')).render(<AppErrorBoundary><App /></AppErrorBoundary>);
 

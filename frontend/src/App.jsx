@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useBranding } from './lib/branding';
 import { flushSync } from 'react-dom';
 import { Fade, SlideGroup, fadeTheme } from './lib/motion';
 import { api, setUnauthorizedHandler } from './lib/api';
@@ -53,6 +54,7 @@ export default function App() {
     const [wizardOpen, setWizardOpen] = useState(false);
     const [twofaStep, setTwofaStep] = useState(false);
     const [showSecurity, setShowSecurity] = useState(false);
+    const brand = useBranding();
     const wizardGuard = useRef(null);
     const userRef = useRef(null);
     userRef.current = user;
@@ -171,8 +173,10 @@ export default function App() {
                 <button type="button" onClick={() => changeTheme(theme === 'light' ? 'dark' : 'light')} className="glass p-2.5 text-violet-700 dark:text-violet-200 rounded-full border" aria-label={theme === 'dark' ? 'پوسته روشن' : 'پوسته تیره'}>{theme === 'dark' ? <Icons.Sun /> : <Icons.Moon />}</button>
             </div>
             <main className="glass grad-top p-8 sm:p-10 rounded-[2rem] w-full max-w-md text-center fade-in border">
-                <div className="w-16 h-16 text-indigo-600 dark:text-indigo-400 rounded-full flex items-center justify-center mx-auto mb-4 bg-grad-soft"><Icons.Tent /></div>
-                <h1 className="text-3xl font-bold mb-7 text-grad">ای‌ونت مستر</h1>
+                {brand.system_logo
+                    ? <img src={brand.system_logo} alt="" className="w-20 h-20 object-contain mx-auto mb-4 rounded-2xl" />
+                    : <div className="w-16 h-16 text-indigo-600 dark:text-indigo-400 rounded-full flex items-center justify-center mx-auto mb-4 bg-grad-soft"><Icons.Tent /></div>}
+                <h1 className="text-3xl font-bold mb-7 text-grad">{toPersianNum(brand.system_name)}</h1>
                 {twofaStep ? (
                     <form onSubmit={login2fa} className="space-y-3">
                         <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">کد ۶ رقمی برنامه احراز هویت گوشی (یا یکی از کدهای پشتیبان) را وارد کنید.</p>
@@ -237,7 +241,7 @@ export default function App() {
         <div className="min-h-screen flex flex-col">
             <header className="glass-nav text-white px-4 flex justify-between items-center z-40 sticky top-0 h-[72px] sm:h-[76px] gap-2">
                 <div className="flex items-center gap-5">
-                    <a href="#/events" className="font-bold text-lg flex items-center gap-2" aria-label="ای‌ونت مستر - رویدادها"><span className="text-white bg-white/20 p-1.5 rounded-lg"><Icons.Tent /></span> <span className="hidden sm:block">ای‌ونت مستر</span></a>
+                    <a href="#/events" className="font-bold text-lg flex items-center gap-2 min-w-0" aria-label={`${brand.system_name} - رویدادها`}>{brand.system_logo ? <img src={brand.system_logo} alt="" className="w-9 h-9 object-contain rounded-lg bg-white/90 p-0.5 shrink-0" /> : <span className="text-white bg-white/20 p-1.5 rounded-lg"><Icons.Tent /></span>} <span className="hidden sm:block truncate max-w-[14rem]">{toPersianNum(brand.system_name)}</span></a>
                     <SlideGroup as="nav" className="hidden md:flex gap-1 p-1 rounded-xl bg-white/15" indicatorClass="bg-white rounded-lg shadow-sm" aria-label="بخش‌ها">
                         {navItems.map(n => <a key={n.v} href={n.href} aria-current={view === n.v ? 'page' : undefined} className={navBtn(view === n.v)}>{n.label}</a>)}
                     </SlideGroup>

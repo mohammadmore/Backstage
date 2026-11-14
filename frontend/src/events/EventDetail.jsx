@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useBranding } from '../lib/branding';
 import { SlideGroup, Fade } from '../lib/motion';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api';
@@ -27,6 +28,7 @@ const iconBtn = 'p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-whit
 
 /** نسخه قابل چاپ فاکتور (فقط هنگام چاپ نمایش داده می‌شود) */
 function InvoicePrint({ ev, services, totals }) {
+    const brand = useBranding();
     const [host] = useState(() => {
         let el = document.getElementById('print-area');
         if (!el) { el = document.createElement('div'); el.id = 'print-area'; document.body.appendChild(el); }
@@ -36,9 +38,13 @@ function InvoicePrint({ ev, services, totals }) {
     return createPortal(
         <div dir="rtl" style={{ fontFamily: 'Vazirmatn, tahoma', color: '#0f172a', fontSize: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '2px solid #0f172a', paddingBottom: 10, marginBottom: 14 }}>
-                <div>
-                    <div style={{ fontSize: 20, fontWeight: 700 }}>پیش‌فاکتور خدمات</div>
-                    <div style={{ marginTop: 4 }}>{toPersianNum(ev.title)}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    {brand.studio_logo && <img src={brand.studio_logo} alt="" style={{ height: 56, maxWidth: 160, objectFit: 'contain' }} />}
+                    <div>
+                        {brand.studio_name && <div style={{ fontSize: 13, fontWeight: 700, color: '#5b21b6', marginBottom: 2 }}>{toPersianNum(brand.studio_name)}</div>}
+                        <div style={{ fontSize: 20, fontWeight: 700 }}>پیش‌فاکتور خدمات</div>
+                        <div style={{ marginTop: 4 }}>{toPersianNum(ev.title)}</div>
+                    </div>
                 </div>
                 <div style={{ textAlign: 'left', lineHeight: 1.9 }}>
                     <div>شماره پرونده: {toPersianNum(ev.id)}</div>

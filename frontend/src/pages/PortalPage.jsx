@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useBranding } from '../lib/branding';
 import { api } from '../lib/api';
 import { toast } from '../lib/ui';
 import { toPersianNum, toJalaliDateTime, toJalaliDate, formatMoney } from '../lib/utils';
@@ -6,6 +7,7 @@ import { Icons } from '../components/Icons';
 
 /** پورتال عمومی کارفرما: پیش‌فاکتور، پرداخت‌ها، پیشرفت کار و تایید آنلاین (بدون نیاز به ورود) */
 export default function PortalPage({ token }) {
+    const brand = useBranding();
     const [d, setD] = useState(null);
     const [err, setErr] = useState('');
     const [form, setForm] = useState({ name: '', note: '' });
@@ -34,6 +36,12 @@ export default function PortalPage({ token }) {
 
     return (
         <div className="max-w-4xl mx-auto p-4 sm:p-8 space-y-5 fade-in">
+            {(brand.studio_logo || brand.studio_name) && (
+                <div className="flex items-center justify-center gap-3 pt-1">
+                    {brand.studio_logo && <img src={brand.studio_logo} alt="" className="h-12 max-w-[10rem] object-contain" />}
+                    {brand.studio_name && <span className="font-bold text-lg text-slate-700 dark:text-slate-200">{toPersianNum(brand.studio_name)}</span>}
+                </div>
+            )}
             <header className="glass-strong grad-top rounded-3xl p-6 sm:p-8">
                 <div className="flex items-start gap-4">
                     {ev.org_logo && <img src={ev.org_logo} alt="" className="w-16 h-16 rounded-2xl object-cover bg-white" />}

@@ -508,7 +508,7 @@ function delete_upload(?string $path): void
  * - هر مقدار دیگر => نادیده گرفته می‌شود (تصویر قبلی حفظ می‌شود)
  * خروجی: [مسیر جدید, مسیر فایلی که پس از ذخیره موفق باید حذف شود]
  */
-function process_image($value, string $prefix, ?string $old): array
+function process_image($value, string $prefix, ?string $old, bool $logo = false): array
 {
     $old = $old ?: '';
     if (!is_string($value)) return [$old, null];
@@ -533,6 +533,21 @@ function process_image($value, string $prefix, ?string $old): array
         $img = @imagecreatefromstring($raw);
         if (!$img) throw new ApiError('فایل تصویر قابل پردازش نیست.');
         $w = imagesx($img); $h = imagesy($img);
+        if ($logo && function_exists('imagepng')) {
+            // لوگو: شفافیت حفظ و حداکثر ۵۱۲ پیکسل
+            $scale = min(1, 512 / max($w, $h));
+            $nw = max(1, (int)round($w * $scale)); $nh = max(1, (int)round($h * $scale));
+            $canvas = imagecreatetruecolor($nw, $nh);
+            imagealphablending($canvas, false);
+            imagesavealpha($canvas, true);
+            imagefill($canvas, 0, 0, imagecolorallocatealpha($canvas, 0, 0, 0, 127));
+            imagecopyresampled($canvas, $img, 0, 0, 0, 0, $nw, $nh, $w, $h);
+            $rel = "uploads/$name.png";
+            $ok = imagepng($canvas, dirname(__DIR__) . '/' . $rel, 6);
+            imagedestroy($img); imagedestroy($canvas);
+            if (!$ok) throw new ApiError('ذخیره تصویر با خطا مواجه شد.', 500);
+            return [$rel, $old !== '' ? $old : null];
+        }
         $canvas = imagecreatetruecolor($w, $h);
         imagefill($canvas, 0, 0, imagecolorallocate($canvas, 255, 255, 255));
         imagecopy($canvas, $img, 0, 0, 0, 0, $w, $h);

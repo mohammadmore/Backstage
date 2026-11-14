@@ -48,8 +48,8 @@ function totp_verify(string $secret, string $code, ?int $lastStep = null): ?int
 
 function totp_uri(string $secret, string $account): string
 {
-    $issuer = 'EventMaster';
-    return 'otpauth://totp/' . rawurlencode($issuer . ':' . $account) . '?secret=' . $secret . '&issuer=' . $issuer . '&digits=6&period=30';
+    $issuer = function_exists('branding') ? branding()['system_name'] : 'EventMaster';
+    return 'otpauth://totp/' . rawurlencode($issuer . ':' . $account) . '?secret=' . $secret . '&issuer=' . rawurlencode($issuer) . '&digits=6&period=30';
 }
 
 /** ۸ کد پشتیبان یکبار مصرف؛ فقط هش آن‌ها ذخیره می‌شود */
