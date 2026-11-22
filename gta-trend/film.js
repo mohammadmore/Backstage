@@ -257,7 +257,7 @@ function intro(ctx, u) {
     const ts = [4.73, 4.98, 5.21, 5.47, 5.73];
     for (let i = 0; i < 5; i++) {
       const x = W / 2 + (2 - i) * 150;      // RTL: first star on the right
-      const kin = sp(u, 4.55 + i * 0.03, SPRING.snappy);
+      const kin = sp(u, 4.66 + i * 0.03, SPRING.snappy);
       const lit = sp(u, ts[i], SPRING.bouncy);
       at(ctx, x, y, kin * (1 + 0.35 * clamp(lit) * Math.exp(-3 * Math.max(0, u - ts[i]))), () => {
         star(ctx, 0, 0, 62, C.ink, C.white, 9);
@@ -362,7 +362,7 @@ function clipSide(ctx, edge, side, pad = 0) {
 function stepStamp(ctx, u, n, title, t0, tEnd) {
   if (u < t0 - 0.05 || u > tEnd + 0.4) return;
   const k = sp(u, t0 - 0.05, SPRING.bouncy);
-  const [x, y, s] = springKeys(u, [[t0, [W / 2, 880, 1]], [t0 + 0.62, [W - 150 - 150, 330, 0.36]]], SPRING.snappy);
+  const [x, y, s] = springKeys(u, [[t0, [W / 2, 880, 1]], [t0 + 0.62, [W - 150 - 150, 330, 0.36]]], SPRING.gentle);
   const out = xo(u, tEnd, 0.3);
   at(ctx, x, y - out * 400, k * s, () => {
     const w = 740, h = 400;
@@ -712,8 +712,8 @@ function sStep3(ctx, u) {
   // split screen: GTA | real, inside one phone (51.0 - 53.4)
   if (u > 50.95) {
     const k2 = sp(u, 50.98, SPRING.snappy);
-    const out = E.inCubic(prog(u, 52.7, 52.98));
-    if (u < 53.0) at(ctx, W / 2, 900 + out * 1400, k2, () => {
+    const out = E.inOutCubic(prog(u, 52.55, 52.95));
+    if (u < 52.95) at(ctx, W / 2, 900 + out * 120, k2 * (1 - out), () => {
       const w = 600, h = 920;
       ctx.fillStyle = C.ink; rrect(ctx, -w / 2 - 22, -h / 2 - 22, w + 44, h + 44, 60); ctx.fill(); ctx.lineWidth = 6; ctx.strokeStyle = C.white; ctx.stroke();
       ctx.save(); rrect(ctx, -w / 2, -h / 2, w, h, 40); ctx.clip();

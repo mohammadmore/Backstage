@@ -12,16 +12,13 @@ await pg.goto(`http://127.0.0.1:${server.address().port}/${FILM}/index.html?rend
 await pg.waitForFunction(() => window.filmReady === true);
 const dur = Math.min(B, await pg.evaluate(() => window.DURATION));
 await pg.evaluate(() => { const s = document.createElement('canvas'); s.width = 216; s.height = 384; window._s = s.getContext('2d', { willReadFrequently: true }); });
-const frames = [];
-for (let f = Math.round(A * FPS); f < dur * FPS; f++) {
-  frames.push(await pg.evaluate((t) => { window.seek(t); const c = window._s; c.clearRect(0, 0, 216, 384); c.drawImage(document.getElementById('film'), 0, 0, 216, 384);
-    return Array.from(c.getImageData(0, 0, 216, 384).data.filter((_, i) => i % 4 !== 3 || true)); }, f / FPS));
-}
 const out = [];
-for (let i = 1; i < frames.length - 1; i++) {
-  const a = frames[i - 1], m = frames[i], c = frames[i + 1]; let s = 0;
-  for (let k = 0; k < m.length; k++) s += Math.abs(m[k] - (a[k] + c[k]) / 2);
-  out.push([(Math.round(A * FPS) + i) / FPS, s / m.length]);
+await pg.evaluate(() => { window._h = []; });
+for (let f = Math.round(A * FPS); f < dur * FPS; f++) {
+  const sc = await pg.evaluate((t) => { window.seek(t); const c = window._s; c.clearRect(0, 0, 216, 384); c.drawImage(document.getElementById('film'), 0, 0, 216, 384);
+    const d = c.getImageData(0, 0, 216, 384).data; const h = window._h; h.push(d); if (h.length > 3) h.shift();
+    if (h.length < 3) return -1; const [a, m, n] = h; let s = 0; for (let k = 0; k < m.length; k++) s += Math.abs(m[k] - (a[k] + n[k]) / 2); return s / m.length; }, f / FPS);
+  if (sc >= 0) out.push([(f - 1) / FPS, sc]);
 }
 out.sort((x, y) => y[1] - x[1]);
 for (const [t, s] of out.slice(0, Number(process.env.TOP || 40)).sort((x, y) => x[0] - y[0])) console.log(t.toFixed(2), s.toFixed(2));
