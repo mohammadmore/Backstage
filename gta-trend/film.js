@@ -238,12 +238,14 @@ function intro(ctx, u) {
     const y = 430 - out * 500;
     at(ctx, W / 2, y, k * punch, () => {
       const label = n.toLocaleString('en-US');
-      const w = 720, h = 190;
+      ctx.save(); ctx.font = font(120, 400, DISPLAY); ctx.direction = 'ltr';
+      const full = ctx.measureText('7,000,000').width;
+      const w = full + 220, h = 180;
       ctx.fillStyle = C.ink; rrect(ctx, -w / 2, -h / 2, w, h, 40); ctx.fill();
       ctx.lineWidth = 8; ctx.strokeStyle = C.pink; ctx.stroke();
-      eye(ctx, w / 2 - 80, -4, 44, C.pink);
-      ctx.save(); ctx.font = font(132, 400, DISPLAY); ctx.textAlign = 'center'; ctx.fillStyle = C.white; ctx.direction = 'ltr';
-      ctx.fillText(label, -78, 50); ctx.restore();
+      eye(ctx, w / 2 - 82, -4, 44, C.pink);
+      ctx.textAlign = 'right'; ctx.fillStyle = C.white;
+      ctx.fillText(label, w / 2 - 150, 44); ctx.restore();
     }, (1 - clamp(k)) * 0.2 + 0.03 * ring(u - 3.3, 3, 5));
     const k2 = sp(u, 1.92), shift = 175 - out * 500;
     chip(ctx, W / 2, 430 + shift, 'زیر ۲۰ ساعت!', 56, k2,
@@ -258,7 +260,7 @@ function intro(ctx, u) {
       const kin = sp(u, 4.55 + i * 0.03, SPRING.snappy);
       const lit = sp(u, ts[i], SPRING.bouncy);
       at(ctx, x, y, kin * (1 + 0.35 * clamp(lit) * Math.exp(-3 * Math.max(0, u - ts[i]))), () => {
-        star(ctx, 0, 0, 62, 'rgba(18,6,31,0.75)', C.white, 9);
+        star(ctx, 0, 0, 62, C.ink, C.white, 9);
         if (lit > 0) at(ctx, 0, 0, lit, () => star(ctx, 0, 0, 62, C.pink, C.white, 9));
       }, (1 - clamp(kin)) * 0.6);
     }
@@ -268,10 +270,10 @@ function intro(ctx, u) {
   // C) explore grid with your store at its heart (7.6 - 10.9)
   if (u > 7.55 && u < 11.0) {
     const k = sp(u, 7.73, SPRING.gentle), out = xo(u, 10.55, 0.35);
-    const cx = W / 2, cy = 560 - out * 700;
+    const cx = W / 2, cy = 610 - out * 700;
     const g = 158, gap = 12;
     at(ctx, cx, cy, k * 1.25, () => {
-      ctx.fillStyle = 'rgba(18,6,31,0.82)'; rrect(ctx, -270, -270, 540, 540, 34); ctx.fill();
+      ctx.fillStyle = C.ink; rrect(ctx, -270, -270, 540, 540, 34); ctx.fill();
       for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
         if (r === 1 && c === 1) continue;
         const kk = sp(u, 7.8 + (r * 3 + c) * 0.035, SPRING.snappy);
@@ -296,14 +298,14 @@ function intro(ctx, u) {
   if (u > 11.9 && u < 15.6) {
     const wipeK = prog(u, FF_IN, FF_IN + WIPE);
     ctx.save(); ctx.globalAlpha = 1 - wipeK;
-    words(ctx, 'چطوری بسازیم؟', W / 2, 1290, 104, [12.11, 14.59], { u, stroke: 16, shadow: 10, shc: C.ink });
+    words(ctx, 'چطوری بسازیم؟', W / 2, 1240, 104, [12.11, 14.59], { u, stroke: 16, shadow: 10, shc: C.ink });
     const kb = sp(u, 13.55, SPRING.bouncy);
-    at(ctx, W / 2, 1420, kb, () => {
+    at(ctx, W / 2, 1370, kb, () => {
       const w = 600, h = 150;
       ctx.fillStyle = C.pink; rrect(ctx, -w / 2, -h / 2, w, h, 20); ctx.fill();
       ctx.lineWidth = 8; ctx.strokeStyle = C.ink; ctx.stroke();
     }, -0.04);
-    ctx.save(); ctx.translate(W / 2, 1420); ctx.rotate(-0.04);
+    ctx.save(); ctx.translate(W / 2, 1370); ctx.rotate(-0.04);
     words(ctx, 'ترند و خفن', 0, 38, 110, [13.61, 14.13, 14.23], { u, color: C.white, stroke: 12 });
     ctx.restore();
     ctx.restore();
@@ -311,7 +313,9 @@ function intro(ctx, u) {
 }
 
 // ---------------------------------------------------------------- full-frame world
+const NOBG = /[?&]nobg=1/.test(location.search);
 function bg(ctx, u) {
+  if (NOBG) return;
   const g = ctx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, C.ink); g.addColorStop(0.55, C.plum); g.addColorStop(1, '#5B1250');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
@@ -361,10 +365,10 @@ function stepStamp(ctx, u, n, title, t0, tEnd) {
   const [x, y, s] = springKeys(u, [[t0, [W / 2, 880, 1]], [t0 + 0.62, [W - 150 - 150, 330, 0.36]]], SPRING.snappy);
   const out = xo(u, tEnd, 0.3);
   at(ctx, x, y - out * 400, k * s, () => {
-    const w = 820, h = 430;
+    const w = 740, h = 400;
     ctx.fillStyle = C.ink; rrect(ctx, -w / 2, -h / 2, w, h, 40); ctx.fill();
     ctx.lineWidth = 12; ctx.strokeStyle = C.pink; ctx.stroke();
-    ctx.save(); ctx.font = font(230, 400, DISPLAY); ctx.textAlign = 'center'; ctx.direction = 'ltr';
+    ctx.save(); ctx.font = font(205, 400, DISPLAY); ctx.textAlign = 'center'; ctx.direction = 'ltr';
     ctx.fillStyle = C.pink; ctx.fillText(`STEP 0${n}`, 8, 52); ctx.fillStyle = C.white; ctx.fillText(`STEP 0${n}`, 0, 40); ctx.restore();
     T(ctx, title, 0, 160, 92, { color: C.white });
   }, (1 - clamp(k)) * 0.25 - 0.03);
@@ -433,7 +437,7 @@ function sMap(ctx, u) {
   // found it
   const kf2 = sp(u, 20.49, SPRING.bouncy);
   at(ctx, W / 2 - out * 1100, 1400, kf2, () => {
-    T(ctx, 'توی GTA پیداش کردی!', 0, 0, 120, { color: C.white, stroke: 18, sc: C.ink, shadow: 14, shc: C.pink });
+    T(ctx, 'توی GTA پیداش کردی!', 0, 0, 96, { color: C.white, stroke: 18, sc: C.ink, shadow: 14, shc: C.pink });
   }, -0.04 + 0.05 * ring(u - 20.49, 2, 4));
 }
 
@@ -481,7 +485,7 @@ function sStep1(ctx, u) {
     const s = lerp(1, 0.2, E.inOutCubic(toFig));
     if (u > 23.6) at(ctx, px, py, k * s, () => phoneFrame(ctx, -210, -380, 420, 760, u, u > 24.29), (1 - clamp(k)) * 0.15 + toFig * -0.2);
   }
-  caption(ctx, u, 'از مکان خودت فیلم بگیر', 24.2, 25.75);
+  caption(ctx, u, 'از مکان خودت فیلم بگیر', 24.2, 25.45);
   // warning chip 25.95
   const kw = sp(u, 25.95, SPRING.bouncy), wo = xo(u, 27.0, 0.25);
   if (u > 25.9 && u < 27.3) chip(ctx, W / 2, 1420 - wo * 50, 'حواست باشه!', 70, kw * (1 - wo), (x, y, s) => warnIcon(ctx, x, y, s * 0.7), { rot: 0.03 });
@@ -498,7 +502,7 @@ function sStep1(ctx, u) {
   ctx.restore();
 }
 // side-view figure: the phone in its raised hand
-const FIG = { x: 380, y: 1260 };
+const FIG = { x: 330, y: 1260 };
 function figHand(u) {
   const a = lerp(-0.35, -1.25, E.outBack(prog(u, 28.1, 28.7)));   // arm angle from horizontal
   const sx = FIG.x + 10, sy = FIG.y - 330;
@@ -519,8 +523,8 @@ function figure(ctx, u) {
   ctx.save(); ctx.translate(hx, hy); ctx.rotate(0.5); ctx.fillStyle = C.pink; rrect(ctx, -26, -46, 52, 92, 10); ctx.fill(); ctx.restore();
   // head-height guide
   ctx.setLineDash([14, 14]); ctx.lineWidth = 4; ctx.strokeStyle = C.mute;
-  ctx.beginPath(); ctx.moveTo(x - 120, y - 430); ctx.lineTo(x + 560, y - 430); ctx.stroke(); ctx.setLineDash([]);
-  T(ctx, 'سر', x + 600, y - 418, 44, { f: UI, w: 700, color: C.mute, align: 'left' });
+  ctx.beginPath(); ctx.moveTo(x - 120, y - 430); ctx.lineTo(x + 470, y - 430); ctx.stroke(); ctx.setLineDash([]);
+  T(ctx, 'سر', x + 500, y - 418, 44, { f: UI, w: 700, color: C.mute, align: 'left' });
   // arrow up from head line to phone
   const up = prog(u, 28.4, 28.9);
   if (up > 0) { ctx.strokeStyle = C.pink; ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(hx + 90, y - 430); ctx.lineTo(hx + 90, lerp(y - 430, hy + 10, up)); ctx.stroke();
@@ -529,10 +533,10 @@ function figure(ctx, u) {
   const cp = E.outCubic(prog(u, 29.27, 29.7));
   if (cp > 0) {
     ctx.fillStyle = 'rgba(255,62,165,0.22)'; ctx.beginPath(); ctx.moveTo(hx, hy);
-    ctx.lineTo(lerp(hx, hx + 620, cp), lerp(hy, y - 60, cp)); ctx.lineTo(lerp(hx, hx + 380, cp), lerp(hy, y + 10, cp)); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = C.pink; ctx.lineWidth = 5; ctx.setLineDash([16, 12]); ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(lerp(hx, hx + 500, cp), lerp(hy, y - 25, cp)); ctx.stroke(); ctx.setLineDash([]);
+    ctx.lineTo(lerp(hx, hx + 520, cp), lerp(hy, y - 60, cp)); ctx.lineTo(lerp(hx, hx + 330, cp), lerp(hy, y + 10, cp)); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = C.pink; ctx.lineWidth = 5; ctx.setLineDash([16, 12]); ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(lerp(hx, hx + 430, cp), lerp(hy, y - 25, cp)); ctx.stroke(); ctx.setLineDash([]);
   }
-  ctx.strokeStyle = C.mute; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(x - 200, y + 14); ctx.lineTo(x + 700, y + 14); ctx.stroke();  // ground
+  ctx.strokeStyle = C.mute; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(x - 180, y + 14); ctx.lineTo(x + 600, y + 14); ctx.stroke();  // ground
   ctx.restore();
 }
 function compare(ctx, u) {
@@ -540,9 +544,9 @@ function compare(ctx, u) {
     { t: 29.9, x: W / 2 + 225, label: 'زاویه‌ی چشم', good: false, mark: 30.4 },
     { t: 31.79, x: W / 2 - 225, label: 'زاویه‌ی بازی', good: true, mark: 32.15 },
   ];
-  const pw = 410, ph = 640, cy = 860;
+  const pw = 370, ph = 600, cy = 860;
   for (const p of panels) {
-    const k = sp(u, p.t, SPRING.bouncy);
+    const k = sp(u, p.t, SPRING.snappy);
     at(ctx, p.x, cy, k, () => {
       ctx.fillStyle = C.ink; rrect(ctx, -pw / 2 - 12, -ph / 2 - 12, pw + 24, ph + 24, 34); ctx.fill();
       ctx.lineWidth = 8; ctx.strokeStyle = p.good ? C.pink : C.mute; ctx.stroke();
@@ -597,7 +601,7 @@ function sStep2(ctx, u) {
   if (u < 40.2) rows.forEach((r, i) => {
     const k = sp(u, r.t, SPRING.snappy);
     if (k <= 0) return;
-    const tx = lerp(W / 2, W / 2, toFlow), ty = lerp(r.y, 1300, toFlow), ts = lerp(1, 0.15, toFlow);
+    const tx = lerp(W / 2, W / 2, toFlow), ty = lerp(r.y, 1180, toFlow), ts = lerp(1, 0.15, toFlow);
     let sub = r.sub;
     if (i === 2) sub = u < 38.93 ? 'جیسون' : 'لوسیا';
     if (i === 2) sub = (u < 38.1 ? 'جیسون یا لوسیا' : u < 38.93 ? 'جیسون' : 'لوسیا');
@@ -607,7 +611,7 @@ function sStep2(ctx, u) {
   });
   // Flow box: arrives at the bottom, then rises to the centre
   if (u > 39.6) {
-    const [by, bs] = springKeys(u, [[39.6, [1300, 0.85]], [40.75, [860, 1]]], SPRING.gentle);
+    const [by, bs] = springKeys(u, [[39.6, [1180, 0.85]], [40.75, [860, 1]]], SPRING.gentle);
     const pulse = 1 + 0.08 * wobble(u - 40.2, 2.4, 5);
     at(ctx, W / 2, by, boxK * bs * pulse, () => {
       const w = 760, h = 560;
@@ -654,7 +658,7 @@ function sStep3(ctx, u) {
   if (u < 45.6) return;
   // TV (46.0 - 49.0), then it rises and shrinks to make room for the path
   const k = sp(u, 46.05, SPRING.gentle);
-  const [ty, ts] = springKeys(u, [[46, [820, 1]], [48.95, [560, 0.62]]], SPRING.gentle);
+  const [ty, ts] = springKeys(u, [[46, [820, 1]], [48.95, [640, 0.58]]], SPRING.gentle);
   const splitIn = E.inOutCubic(prog(u, 50.95, 51.35));
   if (u < 51.4) {
     ctx.save(); ctx.globalAlpha *= 1 - splitIn;
@@ -672,7 +676,7 @@ function sStep3(ctx, u) {
     // path from the TV to the real place, a walker along it
     if (u > 48.95) {
       const pp = E.inOutCubic(prog(u, 49.1, 50.4));
-      const P0 = [W / 2, 760], P1 = [W / 2 - 420, 1050], P2 = [W / 2 + 320, 1150], P3 = [W / 2 + 120, 1400];
+      const P0 = [W / 2, 880], P1 = [W / 2 - 420, 1050], P2 = [W / 2 + 320, 1150], P3 = [W / 2 + 120, 1400];
       const bz = (t) => [0, 1].map((j) => (1 - t) ** 3 * P0[j] + 3 * (1 - t) ** 2 * t * P1[j] + 3 * (1 - t) * t * t * P2[j] + t ** 3 * P3[j]);
       ctx.save(); ctx.strokeStyle = C.white; ctx.lineWidth = 12; ctx.lineCap = 'round'; ctx.setLineDash([2, 30]);
       ctx.beginPath(); for (let i = 0; i <= 40; i++) { const q = (i / 40) * pp; const [x, y] = bz(q); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); ctx.restore();
@@ -688,7 +692,7 @@ function sStep3(ctx, u) {
     const k2 = sp(u, 50.98, SPRING.snappy);
     const out = E.inBack(prog(u, 52.7, 52.98));
     if (u < 53.0) at(ctx, W / 2, 900 + out * 1400, k2, () => {
-      const w = 640, h = 1000;
+      const w = 600, h = 920;
       ctx.fillStyle = C.ink; rrect(ctx, -w / 2 - 22, -h / 2 - 22, w + 44, h + 44, 60); ctx.fill(); ctx.lineWidth = 6; ctx.strokeStyle = C.white; ctx.stroke();
       ctx.save(); rrect(ctx, -w / 2, -h / 2, w, h, 40); ctx.clip();
       const sx = lerp(0.62, 0.38, E.inOutSine(prog(u, 51.3, 52.8))) * w - w / 2;
@@ -700,8 +704,8 @@ function sStep3(ctx, u) {
       if (u > 52.13) { ctx.fillStyle = 'rgba(0,0,0,0.55)'; rrect(ctx, -90, -h / 2 + 30, 180, 60, 30); ctx.fill(); if (Math.floor(u * 2.5) % 2 === 0) { ctx.beginPath(); ctx.arc(-52, -h / 2 + 60, 13, 0, TAU); ctx.fillStyle = '#FF3B3B'; ctx.fill(); }
         ctx.save(); ctx.font = font(40, 900, UI); ctx.direction = 'ltr'; ctx.fillStyle = C.white; ctx.textAlign = 'left'; ctx.fillText('REC', -28, -h / 2 + 74); ctx.restore(); }
       ctx.restore();
-      T(ctx, 'واقعی', -w / 2 + 120, h / 2 + 110, 64, { f: UI, w: 900, color: C.mute });
-      T(ctx, 'GTA', w / 2 - 120, h / 2 + 110, 72, { color: C.pink });
+      T(ctx, 'واقعی', -w / 2 + 120, h / 2 + 95, 64, { f: UI, w: 900, color: C.mute });
+      T(ctx, 'GTA', w / 2 - 120, h / 2 + 95, 72, { color: C.pink });
     });
   }
 }
@@ -711,7 +715,7 @@ function mission(ctx, u) {
   if (u < 52.85 || u > 54.7) return;
   const band = E.outExpo(prog(u, 52.9, 53.15)), out = E.inCubic(prog(u, 54.2, 54.5));
   const hgt = 300 * band * (1 - out);
-  ctx.fillStyle = 'rgba(10,3,18,0.82)'; ctx.fillRect(0, 900 - hgt / 2, W, hgt);
+  ctx.fillStyle = '#0A0312'; ctx.fillRect(0, 900 - hgt / 2, W, hgt);
   const k = sp(u, 52.95, SPRING.bouncy);
   ctx.save(); ctx.globalAlpha *= 1 - out;
   at(ctx, W / 2, 900, k, () => {
@@ -732,9 +736,10 @@ function outro(ctx, u) {
     ts.forEach((t0, i) => {
       const kb = sp(u, t0, SPRING.bouncy); if (kb <= 0) return;
       const rise = E.outCubic(prog(u, t0, t0 + 1.6));
-      const x = W / 2 + (hash01(i, 5) - 0.5) * 560, yy = y + 230 + 120 - rise * 120 + i * 0;
-      ctx.save(); ctx.globalAlpha *= 1 - clamp((u - t0 - 1.2) / 0.4);
-      at(ctx, x, yy + (i % 2) * 110, kb * 1.45, () => { bubble(ctx, 0, 0, 170, 100, C.white); ctx.save(); ctx.font = font(64, 400, DISPLAY); ctx.textAlign = 'center'; ctx.direction = 'ltr'; ctx.fillStyle = C.pink; ctx.fillText('+1', 0, 24); ctx.restore(); }, (hash01(i, 8) - 0.5) * 0.3);
+      const PX = [[-250, 0], [190, 40], [-40, 170], [280, 220], [-290, 260]];
+      const x = W / 2 + PX[i][0], yy = y + 230 + PX[i][1] - rise * 60;
+      ctx.save(); const shrink = 1 - E.inBack(prog(u, t0 + 1.2, t0 + 1.5), 1.4);
+      at(ctx, x, yy, kb * 1.35 * shrink, () => { bubble(ctx, 0, 0, 170, 100, C.white); ctx.save(); ctx.font = font(64, 400, DISPLAY); ctx.textAlign = 'center'; ctx.direction = 'ltr'; ctx.fillStyle = C.pink; ctx.fillText('+1', 0, 24); ctx.restore(); }, (hash01(i, 8) - 0.5) * 0.3);
       ctx.restore();
     });
   }
@@ -747,7 +752,7 @@ function outro(ctx, u) {
   if (u > 61.75) {
     const k = sp(u, 61.9, SPRING.bouncy);
     const press = 1 - 0.08 * bump(u, 62.62, 0.12);
-    const y = 1360;
+    const y = 1320;
     at(ctx, W / 2, y, k * press, () => {
       const w = 720, h = 170;
       ctx.fillStyle = C.ink; rrect(ctx, -w / 2 + 10, -h / 2 + 14, w, h, h / 2); ctx.fill();
