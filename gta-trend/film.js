@@ -18,7 +18,7 @@ const MODEL = 'Omni 1.2';
 const FF_IN = 15.18, FF_OUT = 53.32, WIPE = 0.36;
 
 // ---------------------------------------------------------------- helpers
-const xo = (u, t1, d = 0.3) => E.inBack(prog(u, t1, t1 + d), 1.6);      // exit progress 0..1
+const xo = (u, t1, d = 0.3) => E.inCubic(prog(u, t1, t1 + d));      // exit progress 0..1
 const sp = (u, t0, c = SPRING.bouncy) => springU(u, t0, c);
 
 function T(ctx, str, x, y, size, o = {}) {
@@ -403,7 +403,7 @@ function mapInside(ctx, u, R) {
 }
 function sMap(ctx, u) {
   if (u < 15.3 || u > 21.75) return;
-  const k = sp(u, 15.42, SPRING.gentle), out = E.inBack(prog(u, 21.3, 21.6));
+  const k = sp(u, 15.42, SPRING.gentle), out = E.inCubic(prog(u, 21.3, 21.6));
   const cx = W / 2 - out * 1100, cy = 900, R = 340;
   at(ctx, cx, cy, k, () => {
     ctx.beginPath(); ctx.arc(0, 0, R + 26, 0, TAU); ctx.fillStyle = C.pink; ctx.fill();
@@ -448,13 +448,14 @@ function streetScene(ctx, x, y, w, h, u, gameLook = true) {
   if (gameLook) { sky.addColorStop(0, '#FF7BB6'); sky.addColorStop(0.55, C.orange); sky.addColorStop(1, '#3B1450'); }
   else { sky.addColorStop(0, '#AFC3D6'); sky.addColorStop(0.6, '#D9DEE3'); sky.addColorStop(1, '#5D6670'); }
   ctx.fillStyle = sky; ctx.fillRect(x, y, w, h);
-  const pan = (u * 40) % 220;
+  const off = u * 40, base = Math.floor(off / 110), frac = off - base * 110;
   for (let i = -1; i < Math.ceil(w / 110) + 2; i++) {
-    const bh = h * (0.25 + 0.3 * hash01(i + Math.floor((u * 40) / 220) * 7, 3));
-    const bx = x + i * 110 - (pan % 110);
+    const idx = base + i;
+    const bh = h * (0.25 + 0.3 * hash01(idx, 3));
+    const bx = x + i * 110 - frac;
     ctx.fillStyle = gameLook ? '#2A0E3E' : '#6E7883'; ctx.fillRect(bx, y + h * 0.72 - bh, 96, bh);
     ctx.fillStyle = gameLook ? 'rgba(255,200,120,0.8)' : 'rgba(255,255,255,0.5)';
-    for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) if (hash01(i * 13 + r * 3 + c, 9) > 0.45) ctx.fillRect(bx + 12 + c * 28, y + h * 0.72 - bh + 16 + r * 32, 14, 18);
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) if (hash01(idx * 13 + r * 3 + c, 9) > 0.45) ctx.fillRect(bx + 12 + c * 28, y + h * 0.72 - bh + 16 + r * 32, 14, 18);
   }
   ctx.fillStyle = gameLook ? '#1A0A26' : '#4A525B'; ctx.fillRect(x, y + h * 0.72, w, h * 0.28);
   ctx.strokeStyle = gameLook ? C.pink : '#E8E8E8'; ctx.lineWidth = 6; ctx.setLineDash([30, 26]); ctx.lineDashOffset = u * 120;
@@ -474,7 +475,7 @@ function phoneFrame(ctx, x, y, w, h, u, rec) {
 }
 function sStep1(ctx, u) {
   if (u < 21.4 || u > 32.9) return;
-  const wipeOut = E.inBack(prog(u, 32.55, 32.85));
+  const wipeOut = E.inCubic(prog(u, 32.55, 32.85));
   ctx.save(); ctx.translate(-wipeOut * 1200, 0);
   // phone recording (23.7 - 27.1), then it flies into the figure's hand
   if (u < 29.95) {
@@ -483,7 +484,8 @@ function sStep1(ctx, u) {
     const hand = figHand(u);
     const px = lerp(W / 2, hand[0], E.inOutCubic(toFig)), py = lerp(880, hand[1], E.inOutCubic(toFig));
     const s = lerp(1, 0.2, E.inOutCubic(toFig));
-    if (u > 23.6) at(ctx, px, py, k * s, () => phoneFrame(ctx, -210, -380, 420, 760, u, u > 24.29), (1 - clamp(k)) * 0.15 + toFig * -0.2);
+    const land = prog(u, 27.3, 27.5);
+    if (u > 23.6 && land < 1) { ctx.save(); ctx.globalAlpha *= 1 - land; at(ctx, px, py, k * s, () => phoneFrame(ctx, -210, -380, 420, 760, u, u > 24.29), (1 - clamp(k)) * 0.15 + toFig * -0.2); ctx.restore(); }
   }
   caption(ctx, u, 'از مکان خودت فیلم بگیر', 24.2, 25.45);
   // warning chip 25.95
@@ -491,10 +493,10 @@ function sStep1(ctx, u) {
   if (u > 25.9 && u < 27.3) chip(ctx, W / 2, 1420 - wo * 50, 'حواست باشه!', 70, kw * (1 - wo), (x, y, s) => warnIcon(ctx, x, y, s * 0.7), { rot: 0.03 });
   // diagram (27.0 - 29.95)
   if (u > 26.9 && u < 30.3) {
-    const out = E.inBack(prog(u, 29.75, 30.05));
+    const out = E.inCubic(prog(u, 29.75, 30.05));
     ctx.save(); ctx.translate(0, -out * 1300);
     figure(ctx, u);
-    caption(ctx, u, 'دوربین بالاتر از سر', 28.0, 29.6, 1420, 80);
+    caption(ctx, u, 'بالاتر از سر، رو به پایین', 28.0, 29.6, 1420, 72);
     ctx.restore();
   }
   // comparison (29.85 - 32.9)
@@ -503,8 +505,10 @@ function sStep1(ctx, u) {
 }
 // side-view figure: the phone in its raised hand
 const FIG = { x: 330, y: 1260 };
+const RAISE = (u) => E.inOutCubic(prog(u, 28.0, 28.85));
+const TILT = (u) => E.inOutCubic(prog(u, 28.25, 29.1));
 function figHand(u) {
-  const a = lerp(-0.35, -1.25, E.outBack(prog(u, 28.1, 28.7)));   // arm angle from horizontal
+  const a = lerp(-0.35, -1.95, RAISE(u));   // arm angle: forward -> up and behind the head
   const sx = FIG.x + 10, sy = FIG.y - 330;
   return [sx + Math.cos(a) * 200, sy + Math.sin(a) * 200];
 }
@@ -519,23 +523,39 @@ function figure(ctx, u) {
   ctx.beginPath(); ctx.arc(x + 16, y - 430, 52, 0, TAU); ctx.fillStyle = C.white; ctx.fill();                  // head
   const [hx, hy] = figHand(u);
   ctx.beginPath(); ctx.moveTo(x + 10, y - 330); ctx.lineTo(hx, hy); ctx.stroke();                              // arm
-  // phone in hand
-  ctx.save(); ctx.translate(hx, hy); ctx.rotate(0.5); ctx.fillStyle = C.pink; rrect(ctx, -26, -46, 52, 92, 10); ctx.fill(); ctx.restore();
+  // face direction (looking right), so "behind" reads
+  ctx.beginPath(); ctx.moveTo(x + 64, y - 440); ctx.lineTo(x + 84, y - 424); ctx.lineTo(x + 62, y - 416); ctx.fillStyle = C.white; ctx.fill();
   // head-height guide
   ctx.setLineDash([14, 14]); ctx.lineWidth = 4; ctx.strokeStyle = C.mute;
-  ctx.beginPath(); ctx.moveTo(x - 120, y - 430); ctx.lineTo(x + 470, y - 430); ctx.stroke(); ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(x - 190, y - 430); ctx.lineTo(x + 470, y - 430); ctx.stroke(); ctx.setLineDash([]);
   T(ctx, 'سر', x + 500, y - 418, 44, { f: UI, w: 700, color: C.mute, align: 'left' });
-  // arrow up from head line to phone
-  const up = prog(u, 28.4, 28.9);
-  if (up > 0) { ctx.strokeStyle = C.pink; ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(hx + 90, y - 430); ctx.lineTo(hx + 90, lerp(y - 430, hy + 10, up)); ctx.stroke();
-    ctx.fillStyle = C.pink; ctx.beginPath(); ctx.moveTo(hx + 70, lerp(y - 430, hy + 10, up) + 6); ctx.lineTo(hx + 90, lerp(y - 430, hy + 10, up) - 26); ctx.lineTo(hx + 110, lerp(y - 430, hy + 10, up) + 6); ctx.fill(); }
-  // sight cone from the phone down and forward
-  const cp = E.outCubic(prog(u, 29.27, 29.7));
-  if (cp > 0) {
-    ctx.fillStyle = 'rgba(255,62,165,0.22)'; ctx.beginPath(); ctx.moveTo(hx, hy);
-    ctx.lineTo(lerp(hx, hx + 520, cp), lerp(hy, y - 60, cp)); ctx.lineTo(lerp(hx, hx + 330, cp), lerp(hy, y + 10, cp)); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = C.pink; ctx.lineWidth = 5; ctx.setLineDash([16, 12]); ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(lerp(hx, hx + 430, cp), lerp(hy, y - 25, cp)); ctx.stroke(); ctx.setLineDash([]);
+  // arrow up from head line to the phone, behind the head
+  const up = E.inOutCubic(prog(u, 28.3, 28.9));
+  if (up > 0) { const ax = hx - 75, ay = lerp(y - 430, hy + 20, up);
+    ctx.strokeStyle = C.pink; ctx.lineWidth = 10; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(ax, y - 430); ctx.lineTo(ax, ay); ctx.stroke();
+    ctx.fillStyle = C.pink; ctx.beginPath(); ctx.moveTo(ax - 20, ay + 6); ctx.lineTo(ax, ay - 26); ctx.lineTo(ax + 20, ay + 6); ctx.fill(); }
+  // the phone in side profile; lens on the face it looks out of. It tilts down as the arm goes up.
+  const th = lerp(0, 0.6, TILT(u));
+  // tilt arc: shows the head of the camera turning down
+  const ta = prog(u, 28.25, 29.1);
+  if (ta > 0 && u < 29.6) {
+    ctx.save(); ctx.globalAlpha *= 1 - prog(u, 29.3, 29.6); ctx.strokeStyle = C.white; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(hx, hy, 95, -0.15, lerp(-0.15, 0.75, ta)); ctx.stroke();
+    const ea = lerp(-0.15, 0.75, ta), ex = hx + Math.cos(ea) * 95, ey = hy + Math.sin(ea) * 95;
+    ctx.translate(ex, ey); ctx.rotate(ea + Math.PI / 2); ctx.fillStyle = C.white; ctx.beginPath(); ctx.moveTo(-14, -12); ctx.lineTo(14, 0); ctx.lineTo(-14, 12); ctx.fill(); ctx.restore();
   }
+  // sight cone along the lens direction: from behind and above, the head and the street ahead are in frame
+  const cp = E.outCubic(prog(u, 29.15, 29.6));
+  if (cp > 0) {
+    const L = 640 * cp;
+    ctx.fillStyle = 'rgba(255,62,165,0.22)'; ctx.beginPath(); ctx.moveTo(hx, hy);
+    ctx.lineTo(hx + Math.cos(th - 0.32) * L, hy + Math.sin(th - 0.32) * L); ctx.lineTo(hx + Math.cos(th + 0.32) * L, hy + Math.sin(th + 0.32) * L); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = C.pink; ctx.lineWidth = 5; ctx.setLineDash([16, 12]); ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.cos(th) * L * 0.9, hy + Math.sin(th) * L * 0.9); ctx.stroke(); ctx.setLineDash([]);
+  }
+  ctx.save(); ctx.globalAlpha *= prog(u, 27.3, 27.5); ctx.translate(hx, hy); ctx.rotate(th);
+  ctx.fillStyle = C.pink; rrect(ctx, -13, -56, 26, 112, 8); ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = C.ink; ctx.stroke();
+  ctx.beginPath(); ctx.arc(13, -36, 8, 0, TAU); ctx.fillStyle = C.ink; ctx.fill();
+  ctx.restore();
   ctx.strokeStyle = C.mute; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(x - 180, y + 14); ctx.lineTo(x + 600, y + 14); ctx.stroke();  // ground
   ctx.restore();
 }
@@ -587,7 +607,7 @@ function sStep2(ctx, u) {
   if (u < 33.3 || u > 45.6) return;
   const toFlow = E.inOutCubic(prog(u, 39.45, 40.05));
   const boxK = sp(u, 39.75, SPRING.bouncy);
-  const exitAll = E.inBack(prog(u, 45.05, 45.35));
+  const exitAll = E.inCubic(prog(u, 45.05, 45.35));
   ctx.save(); ctx.translate(-exitAll * 1200, 0);
   const rows = [
     { t: 33.55, y: 720, title: 'ویدیوی خودت', sub: 'همونی که الان گرفتی', icon: (x, y) => filmIcon(ctx, x, y, 52, C.white) },
@@ -618,15 +638,16 @@ function sStep2(ctx, u) {
       const gg = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2); gg.addColorStop(0, C.pink); gg.addColorStop(1, C.violet);
       ctx.fillStyle = gg; rrect(ctx, -w / 2 - 12, -h / 2 - 12, w + 24, h + 24, 52); ctx.fill();
       ctx.fillStyle = C.ink; rrect(ctx, -w / 2, -h / 2, w, h, 42); ctx.fill();
-      ctx.save(); ctx.font = font(190, 400, DISPLAY); ctx.textAlign = 'center'; ctx.direction = 'ltr'; ctx.fillStyle = C.white; ctx.fillText('Flow', 0, u < 41.3 ? 70 : 10); ctx.restore();
+      ctx.save(); ctx.font = font(190, 400, DISPLAY); ctx.textAlign = 'center'; ctx.direction = 'ltr'; ctx.fillStyle = C.white; ctx.fillText('Flow', 0, lerp(70, 10, sp(u, 40.85, SPRING.gentle))); ctx.restore();
       // generating shimmer (41.5 - 43.3), then the download bar
-      if (u > 41.3) {
-        const tk = sp(u, 40.85, SPRING.bouncy);
-        at(ctx, 0, -190, Math.min(1, tk), () => {
+      if (u > 40.85) {
+        const g = sp(u, 40.85, SPRING.gentle), tk = sp(u, 40.9, SPRING.snappy);
+        at(ctx, 0, lerp(-120, -190, g), tk, () => {
           ctx.save(); ctx.font = font(52, 900, UI); ctx.direction = 'ltr'; const tw2 = ctx.measureText(MODEL).width + 70;
           ctx.fillStyle = C.pink; rrect(ctx, -tw2 / 2, -42, tw2, 84, 42); ctx.fill(); ctx.fillStyle = C.ink; ctx.textAlign = 'center'; ctx.fillText(MODEL, 0, 18); ctx.restore();
         });
-        const bw = 560, bh = 44, byy = 140;
+        const bw = 560 * clamp(g), bh = 44, byy = 140;
+        ctx.save(); ctx.globalAlpha *= clamp(g * 1.4);
         ctx.fillStyle = 'rgba(255,255,255,0.12)'; rrect(ctx, -bw / 2, byy, bw, bh, 22); ctx.fill();
         if (u < 43.35) {
           const sh = ((u * 0.9) % 1);
@@ -641,6 +662,7 @@ function sStep2(ctx, u) {
           const pct = Math.round(dp * 100);
           T(ctx, u < 44.9 ? `دانلود... ${pct.toLocaleString('fa-IR')}٪` : 'دانلود شد!', 0, byy + 120, 54, { f: UI, w: 900, color: u < 44.9 ? C.white : C.pink });
         }
+        ctx.restore();
       }
     });
     // a big download badge pops on completion
@@ -690,7 +712,7 @@ function sStep3(ctx, u) {
   // split screen: GTA | real, inside one phone (51.0 - 53.4)
   if (u > 50.95) {
     const k2 = sp(u, 50.98, SPRING.snappy);
-    const out = E.inBack(prog(u, 52.7, 52.98));
+    const out = E.inCubic(prog(u, 52.7, 52.98));
     if (u < 53.0) at(ctx, W / 2, 900 + out * 1400, k2, () => {
       const w = 600, h = 920;
       ctx.fillStyle = C.ink; rrect(ctx, -w / 2 - 22, -h / 2 - 22, w + 44, h + 44, 60); ctx.fill(); ctx.lineWidth = 6; ctx.strokeStyle = C.white; ctx.stroke();
@@ -738,7 +760,7 @@ function outro(ctx, u) {
       const rise = E.outCubic(prog(u, t0, t0 + 1.6));
       const PX = [[-250, 0], [190, 40], [-40, 170], [280, 220], [-290, 260]];
       const x = W / 2 + PX[i][0], yy = y + 230 + PX[i][1] - rise * 60;
-      ctx.save(); const shrink = 1 - E.inBack(prog(u, t0 + 1.2, t0 + 1.5), 1.4);
+      ctx.save(); const shrink = 1 - E.inCubic(prog(u, t0 + 1.2, t0 + 1.5));
       at(ctx, x, yy, kb * 1.35 * shrink, () => { bubble(ctx, 0, 0, 170, 100, C.white); ctx.save(); ctx.font = font(64, 400, DISPLAY); ctx.textAlign = 'center'; ctx.direction = 'ltr'; ctx.fillStyle = C.pink; ctx.fillText('+1', 0, 24); ctx.restore(); }, (hash01(i, 8) - 0.5) * 0.3);
       ctx.restore();
     });
