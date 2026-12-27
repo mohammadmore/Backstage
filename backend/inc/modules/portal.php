@@ -84,8 +84,12 @@ function h_portal_approve(array $in): array
     $pdo = db();
     $pdo->beginTransaction();
     $ev = q_one('SELECT * FROM events WHERE id = ? FOR UPDATE', [$id]);
+    if ($ev['status'] === 'cancelled') throw new ApiError('این رویداد لغو شده است و پیش‌فاکتور آن قابل تایید نیست.', 409);
     $hash = invoice_hash($id, $ev);
-    $total = event_finance($id, $ev)['total'];
+    $fin = event_finance($id, $ev);
+    $total = $fin['total'];
+    // مبلغ نهایی تا وقتی ردیف بدون قیمت مانده معلوم نیست؛ پس چیزی برای تایید وجود ندارد
+    if ($fin['tbd'] > 0) throw new ApiError("قیمت {$fin['tbd']} ردیف هنوز نهایی نشده است. پس از تکمیل قیمت‌ها می‌توانید پیش‌فاکتور را تایید کنید.", 409);
     $again = !empty($ev['client_approved_at']);
     if ($again && !approval_outdated($id, $ev)) throw new ApiError('این پیش‌فاکتور قبلاً تایید شده است.');
     // فقط همان نسخه‌ای تایید می‌شود که کارفرما روی صفحه دیده است

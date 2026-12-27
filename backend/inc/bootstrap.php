@@ -26,7 +26,12 @@ const EVENT_STATUSES = [
     'confirmed' => 'قطعی',
     'in_progress' => 'در حال اجرا',
     'completed' => 'پایان‌یافته',
+    'cancelled' => 'لغوشده',
 ];
+// رویدادهایی که دیگر کاری روی آن‌ها جاری نیست (بدون یادآوری، تداخل و هشدار عقب‌افتادگی)
+const CLOSED_STATUS_SQL = "('completed', 'cancelled')";
+// فقط این وضعیت‌ها درآمد و طلب واقعی‌اند؛ پیش‌نویس و لغوشده جدا گزارش می‌شوند
+const COMMITTED_STATUSES = ['confirmed', 'in_progress', 'completed'];
 
 /** خطای قابل نمایش به کاربر */
 class ApiError extends RuntimeException
@@ -337,6 +342,27 @@ function twofa_required_for(string $role): bool
 
 // سقف کد اشتباه ورود دومرحله‌ای برای هر حساب در ۱۵ دقیقه
 const TWOFA_MAX_TRIES = 5;
+// سقف کلی تلاش ناموفق از یک IP، چند برابر سقف هر نام کاربری است (همه کاربران یک دفتر معمولاً یک IP دارند)
+const LOGIN_IP_FACTOR = 5;
+
+/** تعداد تلاش‌های ناموفق ۱۵ دقیقه اخیر برای یک کلید (IP یا شناسه حساب) */
+function recent_attempts(string $key, string $where = '1=1', array $params = []): int
+{
+    return (int)q_val("SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND created_at > (NOW() - INTERVAL 15 MINUTE) AND $where", [$key, ...$params]);
+}
+
+/** تایید دوباره رمز پیش از کارهای حساس (کسی که پشت سیستم بازِ کاربر نشسته نتواند انجامشان دهد) */
+function confirm_password(array $user, array $in, string $field = 'password'): void
+{
+    $key = 'pw:' . (int)$user['id'];
+    if (recent_attempts($key) >= (int)app_config()['max_login_attempts']) throw new ApiError('تعداد رمزهای اشتباه زیاد است. ۱۵ دقیقه دیگر دوباره تلاش کنید.', 429);
+    $given = is_string($in[$field] ?? null) ? $in[$field] : '';
+    if ($given === '' || !password_verify($given, (string)q_val('SELECT password FROM users WHERE id = ?', [$user['id']]))) {
+        if ($given !== '') q('INSERT INTO login_attempts (ip, username) VALUES (?, ?)', [$key, mb_substr((string)$user['username'], 0, 50)]);
+        throw new ApiError($given === '' ? 'رمز عبور فعلی خود را وارد کنید.' : 'رمز عبور اشتباه است.', 403);
+    }
+    q('DELETE FROM login_attempts WHERE ip = ?', [$key]);
+}
 
 // ---------------------------------------------------------------
 // سیاست رمز عبور
@@ -381,6 +407,28 @@ function is_local_request(): bool
 {
     $host = strtolower(preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? '')));
     return in_array($host, ['localhost', '127.0.0.1', '[::1]'], true);
+}
+
+/** مقدار تنظیمات PHP مثل «8M» به بایت؛ ۰ یعنی بدون محدودیت */
+function ini_bytes(string $key): int
+{
+    $v = trim((string)ini_get($key));
+    $n = (int)$v;
+    return match (strtolower(substr($v, -1))) { 'g' => $n << 30, 'm' => $n << 20, 'k' => $n << 10, default => $n };
+}
+
+/** بیشترین حجم پیوستی که واقعاً به برنامه می‌رسد: کمترینِ تنظیم برنامه و محدودیت‌های هاست */
+function max_attachment_bytes(): int
+{
+    $caps = [(int)(app_config()['max_attachment_bytes'] ?? 10 * 1024 * 1024), ini_bytes('upload_max_filesize')];
+    $post = ini_bytes('post_max_size');
+    if ($post > 0) $caps[] = max(1, $post - 8192); // فیلدهای همراه فایل هم جا می‌گیرند
+    return min(array_filter($caps, fn($c) => $c > 0) ?: [10 * 1024 * 1024]);
+}
+
+function mb_label(int $bytes): string
+{
+    return rtrim(rtrim(number_format($bytes / 1048576, 1, '.', ''), '0'), '.') . ' مگابایت';
 }
 
 function client_ip(): string

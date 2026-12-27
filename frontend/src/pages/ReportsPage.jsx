@@ -162,6 +162,11 @@ export default function ReportsPage({ user }) {
                         {fin && <Tile label="سود (پس از دستمزد نیروها)" value={short(t.profit)} sub={`دستمزدها: ${short(t.fees)}`} />}
                         <Tile label="نرخ انجام وظایف" value={`${toPersianNum(doneRate)}٪`} sub={`${toPersianNum(Number(data.tasks.overdue) || 0)} عقب‌افتاده · ${toPersianNum(Number(data.tasks.issues) || 0)} مانع`} />
                     </div>
+                    {fin && data.excluded.length > 0 && (
+                        <p className="glass-soft border rounded-2xl px-4 py-3 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                            در ارقام مالی حساب نشده‌اند: {data.excluded.map((x, i) => <span key={x.status}>{i > 0 && '، '}{toPersianNum(x.events)} رویداد {EVENT_STATUS[x.status]?.label} به مبلغ <span dir="ltr">{formatMoney(x.total)}</span> تومان{x.paid > 0 && <> (دریافتی <span dir="ltr">{formatMoney(x.paid)}</span>)</>}</span>)}
+                        </p>
+                    )}
                     {fin && <MonthBars months={data.months} />}
                     <div className="grid lg:grid-cols-3 gap-4">
                         <BarList title="فعال‌ترین همکاران (وظایف انجام‌شده)" rows={data.top_staff} value={r => Number(r.done)} label={r => r.full_name} extra={r => <RatingBadge score={r.rating_score} count={r.rating_count} />} />

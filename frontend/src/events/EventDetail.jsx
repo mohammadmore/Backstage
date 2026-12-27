@@ -3,7 +3,7 @@ import { useBranding } from '../lib/branding';
 import { SlideGroup, Fade } from '../lib/motion';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api';
-import { toPersianNum, toJalaliDate, toJalaliDateTime, parseDate, isOn, safeJson, exportToCSV, formatMoney, statusInfo, EVENT_STATUS, TIMINGS, detectPhase } from '../lib/utils';
+import { toPersianNum, toJalaliDate, toJalaliDateTime, parseDate, isOn, safeJson, exportToCSV, formatMoney, statusInfo, isClosed, EVENT_STATUS, TIMINGS, detectPhase } from '../lib/utils';
 import { toast, confirmDialog, formDialog } from '../lib/ui';
 import { Icons } from '../components/Icons';
 import { EventTimer } from '../components/EventTimer';
@@ -247,7 +247,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
     // ---------- تیم ----------
     const assignRole = async (role, value) => {
         const name = value ? staffName(value) : null;
-        const ok = await confirmDialog({ title: 'تخصیص گروهی', message: name ? `تمام وظایف نقش «${role}» به «${name}» محول شود؟` : `متصدی همه وظایف نقش «${role}» حذف شود؟`, confirmText: 'تایید' });
+        const ok = await confirmDialog({ title: 'تخصیص گروهی', message: name ? `وظایف انجام‌نشده نقش «${role}» به «${name}» محول شود؟ کارهای انجام‌شده به نام انجام‌دهنده می‌مانند.` : `متصدی وظایف انجام‌نشده نقش «${role}» حذف شود؟`, confirmText: 'تایید' });
         if (ok) apiCall('assign_role', { role, assignee_id: value ? Number(value) : null }, 'تخصیص انجام شد.');
     };
     const handleQuickReplace = async () => {
@@ -265,8 +265,8 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
             if (await api('unarchive_event', { event_id: ev.id })) { toast('رویداد از بایگانی خارج شد و در داشبورد جاری نمایش داده می‌شود.'); loadData(); }
             return;
         }
-        const notDone = ev.status !== 'completed';
-        if (!await confirmDialog({ title: 'بایگانی رویداد', message: `${notDone ? 'وضعیت این رویداد هنوز «پایان‌یافته» نیست. ' : ''}رویداد از داشبورد اصلی و داشبورد همکاران برداشته می‌شود و در بخش «بایگانی» نگهداری می‌شود. اطلاعات حذف نمی‌شود و در تقویم و گزارش‌ها باقی می‌ماند.`, confirmText: 'بایگانی' })) return;
+        const notDone = !isClosed(ev);
+        if (!await confirmDialog({ title: 'بایگانی رویداد', message: `${notDone ? 'وضعیت این رویداد هنوز «پایان‌یافته» یا «لغوشده» نیست. ' : ''}رویداد از داشبورد اصلی و داشبورد همکاران برداشته می‌شود و در بخش «بایگانی» نگهداری می‌شود. اطلاعات حذف نمی‌شود و در تقویم و گزارش‌ها باقی می‌ماند.`, confirmText: 'بایگانی' })) return;
         if (await api('archive_events', { event_ids: [ev.id] })) { toast('رویداد بایگانی شد.'); loadData(); }
     };
 
@@ -556,16 +556,17 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                             {rolesNeeded.length === 0 && <p className="text-slate-500 text-center">نقشی تعریف نشده است.</p>}
                             {rolesNeeded.map(role => {
                                 const roleTasks = tasks.filter(t => t.role_tag === role);
-                                const ids = Array.from(new Set(roleTasks.map(t => t.assignee_id || '')));
+                                const openTasks = roleTasks.filter(t => !isOn(t.is_done)); // فقط کارهای انجام‌نشده جابجا می‌شوند
+                                const ids = Array.from(new Set((openTasks.length ? openTasks : roleTasks).map(t => t.assignee_id || '')));
                                 const common = ids.length === 1 ? ids[0] : '';
                                 return (
                                     <div key={role} className="glass-soft p-4 rounded-2xl border">
                                         <div className="flex justify-between items-center mb-3 gap-2">
                                             <div className="font-semibold text-indigo-700 dark:text-indigo-300">@{toPersianNum(role)}</div>
-                                            <div className="glass text-xs text-slate-600 dark:text-slate-300 px-2.5 py-1 rounded-lg border whitespace-nowrap">{toPersianNum(roleTasks.length)} وظیفه</div>
+                                            <div className="glass text-xs text-slate-600 dark:text-slate-300 px-2.5 py-1 rounded-lg border whitespace-nowrap">{toPersianNum(roleTasks.length)} وظیفه{openTasks.length < roleTasks.length && ` · ${toPersianNum(roleTasks.length - openTasks.length)} انجام‌شده`}</div>
                                         </div>
-                                        <select aria-label={`متصدی نقش ${role}`} disabled={busy || !access.tasks} value={common} onChange={e => assignRole(role, e.target.value)} className={`w-full border-2 p-3 rounded-xl font-semibold cursor-pointer ${common ? 'border-green-400 bg-green-50 dark:bg-green-900/30 dark:text-white' : 'glass dark:text-white'}`}>
-                                            <option value="">{ids.length > 1 ? '(چند متصدی مختلف — انتخاب برای یکسان‌سازی)' : '(انتخاب متصدی برای تمام وظایف این نقش)'}</option>
+                                        <select aria-label={`متصدی نقش ${role}`} disabled={busy || !access.tasks || !openTasks.length} value={common} onChange={e => assignRole(role, e.target.value)} className={`w-full border-2 p-3 rounded-xl font-semibold cursor-pointer ${common ? 'border-green-400 bg-green-50 dark:bg-green-900/30 dark:text-white' : 'glass dark:text-white'}`}>
+                                            <option value="">{ids.length > 1 ? '(چند متصدی مختلف — انتخاب برای یکسان‌سازی)' : '(انتخاب متصدی برای وظایف انجام‌نشده این نقش)'}</option>
                                             {staffOptions(common)}
                                         </select>
                                     </div>
@@ -684,6 +685,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                                     <select value={editForm.manager_id} onChange={e => setEditForm({ ...editForm, manager_id: e.target.value })} className="glass-field w-full border-2 p-3 rounded-xl font-semibold">
                                         <option value="">(بدون مدیر پروژه — فقط مدیر کل)</option>
                                         {(md?.managers || []).map(m => <option key={m.id} value={m.id}>{toPersianNum(m.full_name)}</option>)}
+                                        {ev.manager_id && !(md?.managers || []).some(m => m.id == ev.manager_id) && <option value={ev.manager_id}>{toPersianNum(ev.manager_name || 'مدیر قبلی')} (دیگر مدیر پروژه نیست)</option>}
                                     </select>
                                 </label>
                             )}

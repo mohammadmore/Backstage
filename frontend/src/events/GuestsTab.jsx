@@ -54,14 +54,18 @@ export function parseGuestCsv(text) {
 
 export default function GuestsTab({ eventId, eventTitle }) {
     const [data, setData] = useState(null);
+    const [error, setError] = useState('');
     const [q, setQ] = useState('');
     const [cat, setCat] = useState('');
     const [badges, setBadges] = useState(null);
     const fileRef = useRef(null);
 
-    const load = async () => { const r = await api('get_guests', null, { event_id: eventId }); if (r) setData(r); };
+    const load = async () => { const r = await api('get_guests', null, { event_id: eventId }, { silent: true, onError: (status, msg) => setError(status === 0 ? 'ارتباط با سرور برقرار نشد.' : msg || 'فهرست مهمانان باز نشد.') });
+        if (r) { setError(''); setData(r); }
+    };
     useEffect(() => { load(); }, [eventId]);
 
+    if (!data && error) return <div className="text-center py-10 space-y-3"><p role="alert" className="text-slate-700 dark:text-slate-200 font-semibold">{error}</p><button type="button" onClick={load} className="glass border px-4 py-2 rounded-xl font-semibold">تلاش دوباره</button></div>;
     if (!data) return <p className="text-center py-10 text-slate-500 pulse-text">در حال بارگذاری مهمانان...</p>;
     const guests = data.guests;
     const list = guests.filter(g => (!cat || g.category === cat) && matches(q, g.full_name, g.organization, g.phone));
@@ -104,10 +108,10 @@ export default function GuestsTab({ eventId, eventTitle }) {
                 <div className="glass rounded-2xl border p-4"><div className="text-xs text-slate-500 dark:text-slate-400">در انتظار</div><div className="text-2xl font-bold text-amber-600 dark:text-amber-400">{toPersianNum(guests.length - checked)}</div></div>
             </div>
             <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => navigate(`checkin/${eventId}`)} className="btn-grad px-4 py-2.5 rounded-xl font-bold inline-flex items-center gap-2">📷 پذیرش با QR</button>
+                {data.can_checkin && <button type="button" onClick={() => navigate(`checkin/${eventId}`)} className="btn-grad px-4 py-2.5 rounded-xl font-bold inline-flex items-center gap-2">📷 پذیرش با QR</button>}
                 {data.can_manage && <button type="button" onClick={() => editGuest()} className="glass border px-4 py-2.5 rounded-xl font-semibold">+ افزودن مهمان</button>}
                 {data.can_manage && <button type="button" onClick={() => fileRef.current.click()} className="glass border px-4 py-2.5 rounded-xl font-semibold">ورود از فایل CSV</button>}
-                <button type="button" onClick={printBadges} className="glass border px-4 py-2.5 rounded-xl font-semibold inline-flex items-center gap-2"><Icons.Printer /> چاپ کارت‌ها</button>
+                {data.can_checkin && <button type="button" onClick={printBadges} className="glass border px-4 py-2.5 rounded-xl font-semibold inline-flex items-center gap-2"><Icons.Printer /> چاپ کارت‌ها</button>}
                 <button type="button" onClick={() => exportToCSV(guests, `Guests_${eventId}`, [
                     { key: 'full_name', label: 'نام' }, { key: 'phone', label: 'تلفن' }, { key: 'organization', label: 'سازمان' }, { key: 'category', label: 'دسته' },
                     { key: 'checked_in_at', label: 'زمان پذیرش', value: g => g.checked_in_at ? toJalaliDateTime(g.checked_in_at) : '' }, { key: 'checked_in_by', label: 'پذیرش توسط' },
@@ -133,7 +137,7 @@ export default function GuestsTab({ eventId, eventTitle }) {
                             <div className="text-xs text-slate-500 dark:text-slate-400">{[g.organization, g.phone && toPersianNum(g.phone)].filter(Boolean).join(' · ')}</div>
                             {g.checked_in_at && <div className="text-xs text-emerald-700 dark:text-emerald-400 mt-0.5">✓ پذیرش: <bdi>{toJalaliDateTime(g.checked_in_at)}</bdi> توسط {g.checked_in_by}</div>}
                         </div>
-                        <button type="button" onClick={() => toggle(g)} className={`px-3 py-2 rounded-xl text-sm font-semibold border ${g.checked_in_at ? 'glass-soft text-slate-600 dark:text-slate-300' : 'bg-emerald-600 text-white border-transparent'}`}>{g.checked_in_at ? 'لغو پذیرش' : 'پذیرش'}</button>
+                        {data.can_checkin && <button type="button" onClick={() => toggle(g)} className={`px-3 py-2 rounded-xl text-sm font-semibold border ${g.checked_in_at ? 'glass-soft text-slate-600 dark:text-slate-300' : 'bg-emerald-600 text-white border-transparent'}`}>{g.checked_in_at ? 'لغو پذیرش' : 'پذیرش'}</button>}
                         {data.can_manage && <button type="button" onClick={() => editGuest(g)} className="p-2 rounded-lg text-slate-500" aria-label={`ویرایش ${g.full_name}`}><Icons.Edit /></button>}
                         {data.can_manage && <button type="button" onClick={() => delGuest(g)} className="p-2 rounded-lg text-red-500" aria-label={`حذف ${g.full_name}`}><Icons.Trash /></button>}
                     </li>

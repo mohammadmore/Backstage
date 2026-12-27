@@ -87,6 +87,12 @@ try {
         throw new ApiError('درخواست نامعتبر است.', 403);
     }
 
+    // بدنه بزرگ‌تر از حد PHP بی‌صدا دور ریخته می‌شود؛ بدون این بررسی خطای بی‌ربطی مثل «رویداد نامعتبر» دیده می‌شد
+    $postMax = ini_bytes('post_max_size');
+    if ($reqMethod === 'POST' && $postMax > 0 && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > $postMax) {
+        throw new ApiError('حجم فایل یا اطلاعات ارسالی بیشتر از حد مجاز سرور (' . mb_label($postMax) . ') است.', 413);
+    }
+
     run_migrations();
     start_session();
 
@@ -172,8 +178,10 @@ function h_login(array $in): array
     $max = (int)app_config()['max_login_attempts'];
 
     q('DELETE FROM login_attempts WHERE created_at < (NOW() - INTERVAL 1 DAY)');
-    $fails = (int)q_val('SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND created_at > (NOW() - INTERVAL 15 MINUTE)', [$ip]);
-    if ($fails >= $max) throw new ApiError('تعداد تلاش‌های ناموفق زیاد است. ۱۵ دقیقه دیگر دوباره تلاش کنید.', 429);
+    // سقف اصلی برای هر نام کاربری از هر IP است تا اشتباه یک نفر، بقیه کاربران همان شبکه را قفل نکند؛
+    // سقف کلی IP فقط جلوی امتحان کردن پشت‌سرهم نام‌های کاربری مختلف را می‌گیرد (تلاش‌های پورتال و راه‌اندازی جدا شمرده می‌شوند)
+    if (recent_attempts($ip, 'username = ?', [$username]) >= $max) throw new ApiError('تعداد تلاش‌های ناموفق برای این نام کاربری زیاد است. ۱۵ دقیقه دیگر دوباره تلاش کنید.', 429);
+    if (recent_attempts($ip, "username NOT IN ('#portal', '#setup')") >= $max * LOGIN_IP_FACTOR) throw new ApiError('تعداد تلاش‌های ناموفق از این شبکه زیاد است. ۱۵ دقیقه دیگر دوباره تلاش کنید.', 429);
 
     $found = null;
     if ($username !== '' && $password !== '') {
@@ -195,7 +203,7 @@ function h_login(array $in): array
         q('INSERT INTO login_attempts (ip, username) VALUES (?, ?)', [$ip, mb_substr($username, 0, 50)]);
         throw new ApiError('نام کاربری یا رمز عبور اشتباه است.', 401);
     }
-    q('DELETE FROM login_attempts WHERE ip = ?', [$ip]);
+    q('DELETE FROM login_attempts WHERE ip = ? AND username = ?', [$ip, $username]);
     // رمزهای ضعیف قدیمی (مثل 123456 پیش‌فرض نسخه قبل) => اجبار به تغییر رمز
     if (password_problem($password, (string)$found['username']) !== null && (int)$found['must_change_password'] !== 1) {
         q('UPDATE users SET must_change_password = 1 WHERE id = ?', [$found['id']]);
@@ -229,12 +237,12 @@ function h_login_2fa(array $in): array
     $key = '2fa:' . (int)$u['id'];
     q('INSERT INTO login_attempts (ip, username) VALUES (?, ?)', [$key, mb_substr((string)$u['username'], 0, 50)]);
     $attemptId = (int)db()->lastInsertId();
-    if ((int)q_val('SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND created_at > (NOW() - INTERVAL 15 MINUTE)', [$key]) > TWOFA_MAX_TRIES) {
+    if (recent_attempts($key) > TWOFA_MAX_TRIES) {
         q('DELETE FROM login_attempts WHERE id = ?', [$attemptId]);
         unset($_SESSION['pending_2fa']);
         throw new ApiError('تعداد کدهای اشتباه برای این حساب زیاد است. ۱۵ دقیقه دیگر دوباره تلاش کنید.', 429);
     }
-    $code = trim(to_en_digits((string)($in['code'] ?? '')));
+    $code = preg_replace('/[\s-]+/u', '', to_en_digits((string)($in['code'] ?? '')));
     $ok = false;
     if (preg_match('/^\d{6}$/', $code)) {
         $step = totp_verify((string)$u['totp_secret'], $code, $u['totp_last_step'] !== null ? (int)$u['totp_last_step'] : null);
@@ -288,7 +296,7 @@ function h_setup_admin(array $in): array
     $key = trim((string)app_config()['setup_key']);
     if (mb_strlen($key) < 12) throw new ApiError('ابتدا در فایل inc/config.php مقدار setup_key را با یک عبارت حداقل ۱۲ کاراکتری پر کنید.', 403);
     $ip = client_ip();
-    if ((int)q_val('SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND created_at > (NOW() - INTERVAL 15 MINUTE)', [$ip]) >= (int)app_config()['max_login_attempts']) {
+    if (recent_attempts($ip, "username = '#setup'") >= (int)app_config()['max_login_attempts']) {
         throw new ApiError('تعداد تلاش‌های ناموفق زیاد است. ۱۵ دقیقه دیگر دوباره تلاش کنید.', 429);
     }
     if (!hash_equals($key, in_str($in, 'setup_key', 255))) {
@@ -354,6 +362,21 @@ function staff_role_sql(): string
     return "role NOT IN ('" . implode("','", ADMIN_ROLES) . "')";
 }
 
+/**
+ * ساخت و ویرایش «مدیر کل» با مدیر اصلی (superadmin) است؛ اگر مدیر اصلی وجود نداشته باشد، هر مدیر کل.
+ * حساب مدیر اصلی از این بخش ویرایش نمی‌شود.
+ */
+function can_manage_admins(array $user): bool
+{
+    return $user['role'] === 'superadmin' || ($user['role'] === 'admin' && !q_val("SELECT id FROM users WHERE role = 'superadmin' AND is_shadow = 0 LIMIT 1"));
+}
+
+/** نقش‌هایی که این مدیر اجازه ویرایش و حذفشان را دارد */
+function editable_role_sql(array $user): string
+{
+    return can_manage_admins($user) ? "role <> 'superadmin'" : staff_role_sql();
+}
+
 function h_get_master_data(array $in, array $user): array
 {
     // اطلاعات حساس (شبا، تلفن دوم) فقط برای مدیر کل و حسابدار
@@ -365,6 +388,7 @@ function h_get_master_data(array $in, array $user): array
         'staff' => q_all("SELECT $staffCols FROM users WHERE " . staff_role_sql() . ' ORDER BY sort_order ASC, id ASC'),
         'organizations' => q_all('SELECT * FROM organizations ORDER BY sort_order ASC, id ASC'),
         'venues' => q_all('SELECT * FROM venues ORDER BY sort_order ASC, id ASC'),
+        'admins' => can_manage_admins($user) ? q_all("SELECT $staffCols FROM users WHERE role = 'admin' ORDER BY id") : null,
         'managers' => q_all("SELECT id, full_name FROM users WHERE role = 'manager' AND is_shadow = 0 ORDER BY full_name"),
     ];
 }
@@ -402,8 +426,9 @@ function save_master_item(string $type, array $in, ?int $id): array
 {
     $table = MASTER_TABLES[$type];
     $existing = null;
+    $me = current_user();
     if ($id !== null) {
-        $existing = q_one("SELECT * FROM `$table` WHERE id = ?" . ($type === 'staff' ? ' AND ' . staff_role_sql() : ''), [$id]);
+        $existing = q_one("SELECT * FROM `$table` WHERE id = ?" . ($type === 'staff' ? ' AND ' . editable_role_sql($me) : ''), [$id]);
         if (!$existing) throw new ApiError('آیتم مورد نظر یافت نشد.', 404);
     }
 
@@ -451,8 +476,11 @@ function save_master_item(string $type, array $in, ?int $id): array
             'default_fee' => in_money($in, 'default_fee', 'دستمزد پیش‌فرض'),
         ];
         $role = (string)($in['role'] ?? ($existing['role'] ?? 'staff'));
-        if (!isset(USER_ROLES[$role])) $role = 'staff';
-        if (in_array($role, ['manager', 'accountant'], true) && $isShadow) throw new ApiError('مدیر پروژه و حسابدار باید کاربر فعال (با نام کاربری) باشند.');
+        if ($role === 'admin') {
+            if (!can_manage_admins($me)) throw new ApiError('فقط مدیر اصلی سیستم می‌تواند مدیر کل بسازد.', 403);
+        } elseif (!isset(USER_ROLES[$role])) $role = 'staff';
+        if ($role !== 'staff' && $isShadow) throw new ApiError('مدیر کل، مدیر پروژه و حسابدار باید کاربر فعال (با نام کاربری) باشند.');
+        if ($id === (int)$me['id'] && $role !== $me['role']) throw new ApiError('نقش حساب خودتان را نمی‌توانید عوض کنید.');
         $fields['role'] = $role;
         $roleChanged = $existing && $existing['role'] !== $role;
         if ($hash !== null) {
@@ -466,7 +494,7 @@ function save_master_item(string $type, array $in, ?int $id): array
             if ($hash !== null || $isShadow || $roleChanged) $set .= ', session_version = session_version + 1';
             q("UPDATE users SET $set WHERE id = ?", [...array_values($fields), $id]);
         } else {
-            $fields['sort_order'] = next_sort($table);
+            $fields += ['sort_order' => next_sort($table), 'rating_score' => 0, 'rating_count' => 0]; // بدون رأی، بدون امتیاز
             $cols = implode(', ', array_map(fn($k) => "`$k`", array_keys($fields)));
             q("INSERT INTO users ($cols) VALUES (" . implode(', ', array_fill(0, count($fields), '?')) . ')', array_values($fields));
             $id = (int)db()->lastInsertId();
@@ -505,7 +533,7 @@ function save_master_item(string $type, array $in, ?int $id): array
             jenc(in_str_list($in, 'facilities')),
         ];
         if ($id) q('UPDATE venues SET name = ?, venue_type = ?, capacity = ?, gps_link = ?, address = ?, facilities = ? WHERE id = ?', [...$vals, $id]);
-        else { q('INSERT INTO venues (name, venue_type, capacity, gps_link, address, facilities, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)', [...$vals, next_sort($table)]); $id = (int)db()->lastInsertId(); }
+        else { q('INSERT INTO venues (name, venue_type, capacity, gps_link, address, facilities, sort_order, rating_score, rating_count) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)', [...$vals, next_sort($table)]); $id = (int)db()->lastInsertId(); }
     }
 
     elseif ($type === 'service') {
@@ -584,25 +612,33 @@ function h_delete_master_item(array $in): array
         q('DELETE FROM organizations WHERE id = ?', [$id]);
         delete_after_success($logo);
     } elseif ($type === 'staff') {
-        $u = q_one('SELECT id, avatar FROM users WHERE id = ? AND ' . staff_role_sql(), [$id]);
-        if (!$u) throw new ApiError('کاربر یافت نشد.', 404);
-        $open = (int)q_val("SELECT COUNT(*) FROM event_tasks t JOIN events e ON e.id = t.event_id WHERE t.assignee_id = ? AND e.status <> 'completed'", [$id]);
-        if ($open > 0) throw new ApiError("این همکار متصدی {$open} وظیفه در رویدادهای جاری است. ابتدا وظایف را به فرد دیگری منتقل کنید (یا کاربر را خاموش کنید).");
-        $due = q_one('SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM event_staff_fees WHERE user_id = ? AND amount > 0 AND paid_at IS NULL', [$id]);
-        if ((int)$due['n'] > 0) throw new ApiError("این همکار در {$due['n']} رویداد دستمزد تسویه‌نشده دارد (جمع " . number_format((float)$due['total']) . ' تومان). ابتدا آن را تسویه یا حذف کنید (یا کاربر را خاموش کنید).');
-        // دستمزدهای تسویه‌شده در هزینه رویداد می‌مانند؛ نام همکار کنارشان نگه داشته می‌شود
-        q('UPDATE event_staff_fees SET staff_name = (SELECT full_name FROM users WHERE id = ?) WHERE user_id = ?', [$id, $id]);
-        $dels = q_all("SELECT id FROM delegations WHERE status = 'pending' AND (from_user_id = ? OR to_user_id = ?)", [$id, $id]);
-        foreach ($dels as $d) q("UPDATE notifications SET is_read = 1 WHERE type = 'delegation' AND ref_id = ?", [$d['id']]);
-        q("UPDATE delegations SET status = 'cancelled' WHERE status = 'pending' AND (from_user_id = ? OR to_user_id = ?)", [$id, $id]);
-        q('DELETE FROM notifications WHERE user_id = ?', [$id]);
-        q('UPDATE events SET manager_id = NULL WHERE manager_id = ?', [$id]);
-        q('DELETE FROM users WHERE id = ?', [$id]);
-        delete_after_success($u['avatar']);
+        $me = current_user();
+        if ($id === (int)$me['id']) throw new ApiError('حساب خودتان را نمی‌توانید حذف کنید.');
+        delete_user($id, editable_role_sql($me));
     }
 
     $pdo->commit();
     return ['success' => true];
+}
+
+/** حذف کاربر (داخل تراکنش فراخواننده)؛ $roleSql تعیین می‌کند کدام نقش‌ها قابل حذف‌اند */
+function delete_user(int $id, string $roleSql): void
+{
+    $u = q_one("SELECT id, avatar FROM users WHERE id = ? AND $roleSql", [$id]);
+    if (!$u) throw new ApiError('کاربر یافت نشد.', 404);
+    $open = (int)q_val('SELECT COUNT(*) FROM event_tasks t JOIN events e ON e.id = t.event_id WHERE t.assignee_id = ? AND e.status NOT IN ' . CLOSED_STATUS_SQL, [$id]);
+    if ($open > 0) throw new ApiError("این همکار متصدی {$open} وظیفه در رویدادهای جاری است. ابتدا وظایف را به فرد دیگری منتقل کنید (یا کاربر را خاموش کنید).");
+    $due = q_one('SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM event_staff_fees WHERE user_id = ? AND amount > 0 AND paid_at IS NULL', [$id]);
+    if ((int)$due['n'] > 0) throw new ApiError("این همکار در {$due['n']} رویداد دستمزد تسویه‌نشده دارد (جمع " . number_format((float)$due['total']) . ' تومان). ابتدا آن را تسویه یا حذف کنید (یا کاربر را خاموش کنید).');
+    // دستمزدهای تسویه‌شده در هزینه رویداد می‌مانند؛ نام همکار کنارشان نگه داشته می‌شود
+    q('UPDATE event_staff_fees SET staff_name = (SELECT full_name FROM users WHERE id = ?) WHERE user_id = ?', [$id, $id]);
+    $dels = q_all("SELECT id FROM delegations WHERE status = 'pending' AND (from_user_id = ? OR to_user_id = ?)", [$id, $id]);
+    foreach ($dels as $d) q("UPDATE notifications SET is_read = 1 WHERE type = 'delegation' AND ref_id = ?", [$d['id']]);
+    q("UPDATE delegations SET status = 'cancelled' WHERE status = 'pending' AND (from_user_id = ? OR to_user_id = ?)", [$id, $id]);
+    q('DELETE FROM notifications WHERE user_id = ?', [$id]);
+    q('UPDATE events SET manager_id = NULL WHERE manager_id = ?', [$id]);
+    q('DELETE FROM users WHERE id = ?', [$id]);
+    delete_after_success($u['avatar']);
 }
 
 /** ترتیب کامل جدید (کشیدن و رها کردن): لیست شناسه‌ها باید دقیقاً همه آیتم‌های جدول باشد */
@@ -725,6 +761,7 @@ function h_create_event(array $in, array $user): array
             if (!isset($idsByTitle[$t['title']])) $idsByTitle[$t['title']] = (int)$pdo->lastInsertId();
         }
     }
+    notify_new_manager($managerId, $eventId, $title);
     $pdo->commit();
     return ['success' => true, 'id' => $eventId];
 }
@@ -737,7 +774,8 @@ function h_update_event_details(array $in, array $user): array
     $managerId = $ev['manager_id'] !== null ? (int)$ev['manager_id'] : null;
     if ($user['is_admin'] && array_key_exists('manager_id', $in)) {
         $managerId = in_int($in, 'manager_id', 1, null, 'مدیر پروژه');
-        if ($managerId !== null && !q_val("SELECT id FROM users WHERE id = ? AND role = 'manager'", [$managerId])) throw new ApiError('مدیر پروژه انتخاب‌شده معتبر نیست.');
+        // فقط مدیر جدید بررسی می‌شود؛ مدیر قبلی ممکن است بعداً نقشش عوض شده باشد و نباید جلوی ذخیره را بگیرد
+        if ($managerId !== null && $managerId !== (int)$ev['manager_id'] && !q_val("SELECT id FROM users WHERE id = ? AND role = 'manager'", [$managerId])) throw new ApiError('مدیر پروژه انتخاب‌شده معتبر نیست.');
     }
     $title = array_key_exists('title', $in) ? in_str($in, 'title', 255, true, 'عنوان رویداد') : $ev['title'];
     $orgId = $ev['org_id'] !== null ? (int)$ev['org_id'] : null;
@@ -750,8 +788,9 @@ function h_update_event_details(array $in, array $user): array
     $pdo = db();
     $pdo->beginTransaction();
     q('UPDATE events SET title = ?, event_type = ?, org_id = ?, contact_name = ?, venue_id = ?, guest_count = ?, start_date = ?, end_date = ?, manager_id = ? WHERE id = ?', [$title, $type, $orgId, $contact, $venueId, $guests, $start, $end, $managerId, $eventId]);
-    if ($ev['start_date'] !== $start) recompute_due_dates($eventId);
-    if ((int)$ev['manager_id'] !== (int)$managerId && $managerId) notify($managerId, "مدیریت رویداد «{$title}» به شما سپرده شد.", 'info', $eventId);
+    if ($ev['start_date'] !== $start || $ev['end_date'] !== $end) recompute_due_dates($eventId, $ev['start_date'], $ev['end_date']);
+    if ((int)$ev['manager_id'] !== (int)$managerId) notify_new_manager($managerId, $eventId, $title);
+    $oldTotal = event_finance($eventId, $ev)['total'];
     // ردیف‌های نفری فقط با تغییر تعداد مهمانان به‌روز می‌شوند و ردیفی که تعدادش دستی عوض شده دست نمی‌خورد
     $oldQty = individual_qty((int)$ev['guest_count']);
     $qty = individual_qty($guests);
@@ -770,6 +809,8 @@ function h_update_event_details(array $in, array $user): array
     if ((string)$ev['contact_name'] !== $contact) $changes[] = 'نماینده کارفرما';
     if ((string)$ev['event_type'] !== $type) $changes[] = 'نوع رویداد';
     if ((int)$ev['manager_id'] !== (int)$managerId) $changes[] = 'مدیر پروژه';
+    $newTotal = event_finance($eventId, $ev)['total'];
+    if (abs($newTotal - $oldTotal) >= 0.01) $changes[] = 'مبلغ نهایی فاکتور ' . money_change($oldTotal, $newTotal);
     log_action($eventId, $changes ? 'اطلاعات پایه رویداد ویرایش شد: ' . implode('، ', $changes) . '.' : 'اطلاعات پایه رویداد بدون تغییر ذخیره شد.');
     $pdo->commit();
     return ['success' => true, 'kept_rows' => $kept];
@@ -787,7 +828,7 @@ function h_get_events(array $in, array $user): array
     $rows = q_all("SELECT e.*, o.name AS org_name, o.logo AS org_logo, v.name AS venue_name, m.full_name AS manager_name,
             (SELECT COUNT(*) FROM event_tasks t WHERE t.event_id = e.id) AS task_count,
             (SELECT COUNT(*) FROM event_tasks t WHERE t.event_id = e.id AND t.is_done = 1) AS done_count,
-            (SELECT COUNT(*) FROM event_tasks t WHERE t.event_id = e.id AND t.is_done = 0 AND t.due_at IS NOT NULL AND t.due_at < NOW()) AS overdue_count
+            (SELECT COUNT(*) FROM event_tasks t WHERE t.event_id = e.id AND t.is_done = 0 AND t.due_at IS NOT NULL AND t.due_at < NOW() AND e.status <> 'cancelled') AS overdue_count
         FROM events e LEFT JOIN organizations o ON e.org_id = o.id LEFT JOIN venues v ON e.venue_id = v.id LEFT JOIN users m ON m.id = e.manager_id
         WHERE e.is_template = ? AND $where ORDER BY " . (!empty($in['archived']) ? 'e.archived_at DESC, e.id DESC' : 'e.id DESC'), [$tpl, ...$params]);
     foreach ($rows as &$r) {
@@ -806,7 +847,7 @@ function h_get_event_detail(array $in, array $user): array
     $event = q_one('SELECT e.*, o.name AS org_name, o.logo AS org_logo, v.name AS venue_name, m.full_name AS manager_name FROM events e LEFT JOIN organizations o ON e.org_id = o.id LEFT JOIN venues v ON e.venue_id = v.id LEFT JOIN users m ON m.id = e.manager_id WHERE e.id = ?', [$eventId]);
     $canTasks = can_event($user, $event, 'tasks');
     $canFin = can_event($user, $event, 'finance');
-    if (!$canTasks) unset($event['portal_token']);
+    if (!$canFin) unset($event['portal_token']); // همان دسترسی لازم برای ساخت و باطل کردن لینک
     $event['approval_outdated'] = approval_outdated($eventId, $event);
     unset($event['client_approved_hash']);
     $out = [
@@ -820,7 +861,7 @@ function h_get_event_detail(array $in, array $user): array
         'logs' => q_all('SELECT * FROM event_logs WHERE event_id = ? ORDER BY id DESC', [$eventId]),
         'delegations' => q_all("SELECT d.*, uf.full_name AS from_name, ut.full_name AS to_name, t.title AS task_title FROM delegations d JOIN users uf ON d.from_user_id = uf.id JOIN users ut ON d.to_user_id = ut.id JOIN event_tasks t ON d.task_id = t.id WHERE d.event_id = ? AND d.status = 'pending' ORDER BY d.id ASC", [$eventId]),
         'payments' => q_all('SELECT * FROM payments WHERE event_id = ? ORDER BY paid_at ASC, id ASC', [$eventId]),
-        'fees' => $canFin ? q_all('SELECT f.*, ' . FEE_NAME_SQL . ' AS full_name, u.id IS NULL AS staff_deleted, u.iban, u.default_fee FROM event_staff_fees f LEFT JOIN users u ON u.id = f.user_id WHERE f.event_id = ? ORDER BY full_name', [$eventId]) : [],
+        'fees' => $canFin ? q_all('SELECT f.*, ' . FEE_NAME_SQL . ' AS full_name, u.id IS NULL AS staff_deleted' . ($user['perms']['payouts'] ? ', u.iban' : '') . ' FROM event_staff_fees f LEFT JOIN users u ON u.id = f.user_id WHERE f.event_id = ? ORDER BY full_name', [$eventId]) : [],
         'ratings' => q_all('SELECT * FROM ratings WHERE event_id = ?', [$eventId]),
         'conflicts' => event_conflicts($eventId),
         'fin' => event_finance($eventId, $event),
@@ -836,8 +877,18 @@ function h_update_event_status(array $in, array $user): array
     $status = (string)($in['status'] ?? '');
     if (!isset(EVENT_STATUSES[$status])) throw new ApiError('وضعیت نامعتبر است.');
     if ($ev['status'] === $status) return ['success' => true];
+    $pdo = db();
+    $pdo->beginTransaction();
     q('UPDATE events SET status = ? WHERE id = ?', [$status, $eventId]);
+    // با لغو رویداد، کارهایش از داشبورد همکاران برداشته می‌شود؛ پس متصدی‌ها باید خبردار شوند
+    if ($status === 'cancelled' || $ev['status'] === 'cancelled') {
+        $msg = $status === 'cancelled' ? "رویداد «{$ev['title']}» لغو شد و کارهای آن دیگر لازم نیست." : "رویداد «{$ev['title']}» دوباره فعال شد و کارهای آن در داشبورد شماست.";
+        foreach (q_all('SELECT DISTINCT assignee_id FROM event_tasks WHERE event_id = ? AND assignee_id IS NOT NULL AND is_done = 0', [$eventId]) as $r) {
+            if ((int)$r['assignee_id'] !== (int)$user['id']) notify((int)$r['assignee_id'], $msg, $status === 'cancelled' ? 'error' : 'info', $eventId);
+        }
+    }
     log_action($eventId, 'وضعیت رویداد از «' . (EVENT_STATUSES[$ev['status']] ?? $ev['status']) . '» به «' . EVENT_STATUSES[$status] . '» تغییر یافت.');
+    $pdo->commit();
     return ['success' => true];
 }
 
@@ -856,7 +907,7 @@ function h_get_my_tasks(array $in, array $user): array
         LEFT JOIN venues v ON v.id = e.venue_id
         LEFT JOIN organizations o ON o.id = e.org_id
         LEFT JOIN event_tasks p ON p.id = t.depends_on_id
-        WHERE t.assignee_id = ? AND e.is_template = 0 AND e.archived_at IS NULL
+        WHERE t.assignee_id = ? AND e.is_template = 0 AND e.archived_at IS NULL AND e.status <> \'cancelled\'
         ORDER BY e.id DESC, t.id ASC', [$user['id']]);
     $groups = [];
     foreach ($rows as $r) {
@@ -932,11 +983,14 @@ function h_assign_role(array $in, array $user): array
     $role = in_str($in, 'role', 100, true, 'نقش');
     $aid = in_int($in, 'assignee_id', 1, null, 'متصدی');
     $name = $aid ? staff_user_or_fail($aid)['full_name'] : null;
-    $titles = $aid ? array_column(q_all('SELECT title FROM event_tasks WHERE event_id = ? AND role_tag = ? AND (assignee_id IS NULL OR assignee_id <> ?)', [$eventId, $role, $aid]), 'title') : [];
-    $n = q('UPDATE event_tasks SET assignee_id = ? WHERE event_id = ? AND role_tag = ?', [$aid, $eventId, $role])->rowCount();
+    // کارهای انجام‌شده به نام همان کسی می‌مانند که انجامشان داده است
+    $open = (int)q_val('SELECT COUNT(*) FROM event_tasks WHERE event_id = ? AND role_tag = ? AND is_done = 0', [$eventId, $role]);
+    if (!$open) throw new ApiError("همه وظایف نقش «{$role}» انجام شده‌اند و متصدی آن‌ها عوض نمی‌شود.");
+    $titles = $aid ? array_column(q_all('SELECT title FROM event_tasks WHERE event_id = ? AND role_tag = ? AND is_done = 0 AND (assignee_id IS NULL OR assignee_id <> ?)', [$eventId, $role, $aid]), 'title') : [];
+    $n = q('UPDATE event_tasks SET assignee_id = ? WHERE event_id = ? AND role_tag = ? AND is_done = 0', [$aid, $eventId, $role])->rowCount();
     if ($aid) notify_assignment((int)$aid, $eventId, $titles);
-    log_action($eventId, $name ? "تمام وظایف نقش «{$role}» به «{$name}» محول شد ({$n} وظیفه)." : "متصدی وظایف نقش «{$role}» حذف شد.");
-    return ['success' => true];
+    log_action($eventId, $name ? "وظایف انجام‌نشده نقش «{$role}» به «{$name}» محول شد ({$n} وظیفه)." : "متصدی وظایف انجام‌نشده نقش «{$role}» حذف شد.");
+    return ['success' => true, 'moved' => $n];
 }
 
 function h_quick_replace(array $in, array $user): array
@@ -1015,6 +1069,13 @@ function h_delete_task(array $in, array $user): array
 // ===============================================================
 // مالی
 // ===============================================================
+/** «از ۱٬۰۰۰ به ۲٬۰۰۰ تومان» برای گزارش تغییرات؛ null یعنی بدون قیمت */
+function money_change(?float $old, ?float $new): string
+{
+    $f = fn(?float $v) => $v === null ? 'بدون قیمت' : number_format($v);
+    return 'از ' . $f($old) . ' به ' . $f($new) . ' تومان';
+}
+
 function h_update_finance_item(array $in, array $user): array
 {
     $row = q_one('SELECT * FROM event_services WHERE id = ?', [in_id($in, 'service_id', 'ردیف فاکتور')]);
@@ -1023,9 +1084,16 @@ function h_update_finance_item(array $in, array $user): array
     $qty = in_int($in, 'qty', 0, 1000000, 'تعداد') ?? 0;
     $unit = in_money($in, 'unit_price', 'فی');
     $name = array_key_exists('service_name', $in) ? in_str($in, 'service_name', 100, true, 'شرح خدمات') : $row['service_name'];
-    q('UPDATE event_services SET service_name = ?, qty = ?, unit_price = ?, frozen_price = ? WHERE id = ?', [$name, $qty, $unit, line_total($unit, $qty), $row['id']]);
-    $rename = $name !== $row['service_name'] ? " (شرح جدید: «{$name}»)" : '';
-    log_action((int)$row['event_id'], "ردیف فاکتور «{$row['service_name']}» ویرایش شد{$rename}.");
+    $total = line_total($unit, $qty);
+    q('UPDATE event_services SET service_name = ?, qty = ?, unit_price = ?, frozen_price = ? WHERE id = ?', [$name, $qty, $unit, $total, $row['id']]);
+    $num = fn($v) => $v === null ? null : (float)$v;
+    $same = fn($a, $b) => ($a === null) === ($b === null) && abs((float)$a - (float)$b) < 0.01;
+    $changes = [];
+    if ($name !== $row['service_name']) $changes[] = "شرح جدید «{$name}»";
+    if ($qty !== (int)$row['qty']) $changes[] = "تعداد از {$row['qty']} به {$qty}";
+    if (!$same($num($row['unit_price']), $unit)) $changes[] = 'فی ' . money_change($num($row['unit_price']), $unit);
+    if (!$same($num($row['frozen_price']), $total)) $changes[] = 'مبلغ کل ' . money_change($num($row['frozen_price']), $total);
+    if ($changes) log_action((int)$row['event_id'], "ردیف فاکتور «{$row['service_name']}» ویرایش شد: " . implode('، ', $changes) . '.');
     return ['success' => true];
 }
 
@@ -1035,7 +1103,7 @@ function h_delete_finance_item(array $in, array $user): array
     if (!$row) throw new ApiError('ردیف فاکتور یافت نشد.', 404);
     event_access($user, (int)$row['event_id'], 'finance');
     q('DELETE FROM event_services WHERE id = ?', [$row['id']]);
-    log_action((int)$row['event_id'], "ردیف فاکتور «{$row['service_name']}» حذف شد.");
+    log_action((int)$row['event_id'], "ردیف فاکتور «{$row['service_name']}» " . ($row['frozen_price'] === null ? '(بدون قیمت)' : 'به مبلغ ' . number_format((float)$row['frozen_price']) . ' تومان') . ' حذف شد.');
     return ['success' => true];
 }
 
@@ -1045,13 +1113,19 @@ function h_update_finance_totals(array $in, array $user): array
     $ev = event_access($user, $eventId, 'finance');
     $discount = in_money($in, 'discount', 'تخفیف') ?? 0;
     $tax = in_int($in, 'tax_percent', 0, 100, 'درصد مالیات') ?? 0;
-    $sub = event_finance($eventId, $ev)['subtotal'];
+    $before = event_finance($eventId, $ev);
+    $sub = $before['subtotal'];
     if ($discount > $sub && abs($discount - (float)$ev['discount']) >= 0.01) {
         throw new ApiError('تخفیف نمی‌تواند از جمع ردیف‌های فاکتور (' . number_format($sub) . ' تومان) بیشتر باشد.');
     }
     // بیعانه اکنون به‌صورت پرداخت جداگانه ثبت می‌شود
     q('UPDATE events SET discount = ?, tax_percent = ? WHERE id = ?', [$discount, $tax, $eventId]);
-    log_action($eventId, 'ضرایب فاکتور نهایی (تخفیف/مالیات) به‌روزرسانی شد.');
+    $changes = [];
+    if (abs($discount - (float)$ev['discount']) >= 0.01) $changes[] = 'تخفیف ' . money_change((float)$ev['discount'], $discount);
+    if ($tax !== (int)$ev['tax_percent']) $changes[] = 'مالیات از ' . (int)$ev['tax_percent'] . "٪ به {$tax}٪";
+    $after = event_finance($eventId, ['discount' => $discount, 'tax_percent' => $tax])['total'];
+    if (abs($after - $before['total']) >= 0.01) $changes[] = 'مبلغ نهایی ' . money_change($before['total'], $after);
+    if ($changes) log_action($eventId, 'فاکتور ویرایش شد: ' . implode('، ', $changes) . '.');
     return ['success' => true];
 }
 
@@ -1062,7 +1136,7 @@ function h_add_adhoc_service(array $in, array $user): array
     $name = in_str($in, 'name', 100, true, 'نام سرویس');
     $price = in_money($in, 'price', 'مبلغ');
     q("INSERT INTO event_services (event_id, service_name, frozen_price, cost_type, unit_price, qty) VALUES (?, ?, ?, 'cumulative', ?, 1)", [$eventId, $name, $price, $price]);
-    log_action($eventId, "سرویس درخواستی «{$name}» به فاکتور اضافه شد.");
+    log_action($eventId, "سرویس درخواستی «{$name}» " . ($price === null ? '(بدون قیمت)' : 'به مبلغ ' . number_format($price) . ' تومان') . ' به فاکتور اضافه شد.');
     return ['success' => true];
 }
 
@@ -1083,7 +1157,7 @@ function h_request_delegation(array $in, array $user): array
     q('INSERT INTO delegations (task_id, event_id, from_user_id, to_user_id) VALUES (?, ?, ?, ?)', [$task['id'], $task['event_id'], $user['id'], $to['id']]);
     $delId = (int)db()->lastInsertId();
     notify(0, 'SYSTEM_DELEGATION_REQUEST', 'delegation', $delId);
-    $mgr = (int)(q_val('SELECT manager_id FROM events WHERE id = ?', [$task['event_id']]) ?? 0);
+    $mgr = event_manager_id((int)$task['event_id']);
     if ($mgr) notify($mgr, 'SYSTEM_DELEGATION_REQUEST', 'delegation', $delId);
     return ['success' => true];
 }
@@ -1164,10 +1238,8 @@ function h_mark_notif_read(array $in, array $user): array
 
 function h_mark_all_notifs_read(array $in, array $user): array
 {
-    // درخواست‌های واگذاری در انتظار، فقط با تایید/رد بسته می‌شوند
-    $sql = $user['is_admin']
-        ? "UPDATE notifications SET is_read = 1 WHERE (user_id = ? OR user_id = 0) AND type <> 'delegation'"
-        : 'UPDATE notifications SET is_read = 1 WHERE user_id = ?';
-    q($sql, [$user['id']]);
+    // درخواست‌های واگذاری در انتظار، برای مدیر کل و مدیر پروژه فقط با تایید/رد بسته می‌شوند
+    q('UPDATE notifications SET is_read = 1 WHERE is_read = 0 AND ' . ($user['is_admin'] ? '(user_id = ? OR user_id = 0)' : 'user_id = ?') . "
+        AND (type <> 'delegation' OR ref_id IS NULL OR ref_id NOT IN (SELECT id FROM delegations WHERE status = 'pending'))", [$user['id']]);
     return ['success' => true];
 }

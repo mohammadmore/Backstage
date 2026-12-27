@@ -39,12 +39,17 @@ function LoginForm({ onSubmit, busy, username = '', lockUser = false }) {
 
 /** مرحله دوم ورود؛ هم در صفحه ورود و هم در پنجره ورود مجدد استفاده می‌شود */
 function TwofaForm({ onSubmit, onBack, busy }) {
+    // کدهای پشتیبان حرف انگلیسی هم دارند و با صفحه‌کلید عددی موبایل قابل تایپ نیستند
+    const [backup, setBackup] = useState(false);
     return (
         <form onSubmit={onSubmit} className="space-y-3">
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">کد ۶ رقمی برنامه احراز هویت گوشی (یا یکی از کدهای پشتیبان) را وارد کنید.</p>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">{backup ? 'یکی از کدهای پشتیبان ۱۰ حرفی را وارد کنید. هر کد فقط یک بار کار می‌کند.' : 'کد ۶ رقمی برنامه احراز هویت گوشی را وارد کنید.'}</p>
             <label className="sr-only" htmlFor="code-2fa">کد ورود دومرحله‌ای</label>
-            <input id="code-2fa" name="code" autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={12} className={`${inputCls} text-2xl tracking-[0.4em]`} dir="ltr" />
+            {backup
+                ? <input key="backup" id="code-2fa" name="code" autoFocus required inputMode="text" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={14} className={`${inputCls} text-xl tracking-[0.15em]`} dir="ltr" />
+                : <input key="totp" id="code-2fa" name="code" autoFocus required inputMode="numeric" autoComplete="one-time-code" maxLength={7} className={`${inputCls} text-2xl tracking-[0.4em]`} dir="ltr" />}
             <button type="submit" disabled={busy} className="w-full btn-grad p-3.5 rounded-2xl font-bold text-lg disabled:opacity-60">تایید</button>
+            <button type="button" onClick={() => setBackup(!backup)} className="w-full text-sm text-violet-700 dark:text-violet-300 font-semibold py-2">{backup ? 'ورود با کد برنامه گوشی' : 'به گوشی دسترسی ندارم؛ ورود با کد پشتیبان'}</button>
             <button type="button" onClick={onBack} className="w-full text-sm text-slate-500 font-semibold py-2">بازگشت</button>
         </form>
     );

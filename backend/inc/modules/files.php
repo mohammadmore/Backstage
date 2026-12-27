@@ -50,6 +50,7 @@ function h_get_extras(array $in, array $user): array
     elseif ($level === 'task') throw new ApiError('شما به این بخش دسترسی ندارید.', 403);
     return [
         'level' => $level,
+        'max_bytes' => max_attachment_bytes(),
         'attachments' => q_all("SELECT a.id, a.task_id, a.orig_name, a.mime, a.size, a.uploaded_by, a.uploader_id, a.created_at, t.title AS task_title FROM attachments a LEFT JOIN event_tasks t ON t.id = a.task_id WHERE a.$where ORDER BY a.id DESC", $params),
         'notes' => q_all("SELECT n.id, n.task_id, n.user_id, n.user_name, n.body, n.created_at, t.title AS task_title FROM notes n LEFT JOIN event_tasks t ON t.id = n.task_id WHERE n.$where ORDER BY n.id DESC", $params),
     ];
@@ -65,10 +66,10 @@ function h_upload_attachment(array $in, array $user): array
     $f = $_FILES['file'] ?? null;
     if (!$f || !is_array($f) || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         $code = is_array($f) ? (int)$f['error'] : UPLOAD_ERR_NO_FILE;
-        throw new ApiError(in_array($code, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 'حجم فایل بیش از حد مجاز سرور است.' : 'فایلی دریافت نشد.');
+        throw new ApiError(in_array($code, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 'حجم فایل بیشتر از حد مجاز (' . mb_label(max_attachment_bytes()) . ') است.' : 'فایلی دریافت نشد.');
     }
-    $max = (int)(app_config()['max_attachment_bytes'] ?? 10 * 1024 * 1024);
-    if ((int)$f['size'] > $max) throw new ApiError('حجم فایل بیشتر از ' . round($max / 1048576) . ' مگابایت است.');
+    $max = max_attachment_bytes();
+    if ((int)$f['size'] > $max) throw new ApiError('حجم فایل بیشتر از حد مجاز (' . mb_label($max) . ') است.');
     $orig = mb_substr(preg_replace('/[\\x00-\\x1f\\/\\\\:*?"<>|]+/u', '_', basename((string)$f['name'])), 0, 200) ?: 'file';
     $ext = strtolower(pathinfo($orig, PATHINFO_EXTENSION));
     if (!isset(ATTACH_TYPES[$ext])) throw new ApiError('این نوع فایل مجاز نیست. فرمت‌های مجاز: ' . implode('، ', array_keys(ATTACH_TYPES)));

@@ -79,7 +79,10 @@ export const EVENT_STATUS = {
   confirmed: { label: 'قطعی', badge: 'bg-blue-100 text-blue-700 border-blue-200', card: 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 border-blue-200 dark:border-blue-800' },
   in_progress: { label: 'در حال اجرا', badge: 'bg-purple-100 text-purple-700 border-purple-200', card: 'bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400 border-purple-200 dark:border-purple-800' },
   completed: { label: 'پایان‌یافته', badge: 'bg-emerald-100 text-emerald-700 border-emerald-200', card: 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800' },
+  cancelled: { label: 'لغوشده', badge: 'bg-slate-200 text-slate-700 border-slate-300', card: 'bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600' },
 };
+/** رویدادی که دیگر کاری روی آن جاری نیست */
+export const isClosed = (ev) => ev.status === 'completed' || ev.status === 'cancelled';
 export const statusInfo = (s) => EVENT_STATUS[s] || EVENT_STATUS.draft;
 
 export const TIMINGS = ['پیش‌تولید', 'روز قبل از رویداد', 'روز رویداد', 'پایان رویداد', 'پس‌تولید'];
@@ -143,7 +146,7 @@ export const detectPhase = (ev) => {
 
 /** رویداد تمام‌شده؟ (وضعیت پایان‌یافته یا گذشتن بیش از یک هفته از پایان) */
 export const isEventOver = (ev) => {
-  if (ev.status === 'completed') return true;
+  if (isClosed(ev)) return true;
   const en = parseDate(ev.end_date);
   return !!en && Date.now() - en.getTime() > 7 * 24 * 3600 * 1000;
 };

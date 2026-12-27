@@ -74,7 +74,8 @@ function h_set_staff_fee(array $in, array $user): array
         throw new ApiError("دستمزد «{$u['full_name']}» قبلاً به مبلغ " . number_format((float)$old['amount']) . ' تومان تسویه شده است. برای تغییر مبلغ، ابتدا تسویه را لغو کنید.');
     }
     q('INSERT INTO event_staff_fees (event_id, user_id, amount, note) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE amount = VALUES(amount), note = VALUES(note)', [$eventId, $uid, $amount, $note ?: null]);
-    log_action($eventId, "دستمزد «{$u['full_name']}» برای این رویداد " . number_format($amount) . ' تومان ثبت شد.');
+    if (!$old) log_action($eventId, "دستمزد «{$u['full_name']}» برای این رویداد " . number_format($amount) . ' تومان ثبت شد.');
+    elseif (abs((float)$old['amount'] - $amount) >= 0.01) log_action($eventId, "دستمزد «{$u['full_name']}» " . money_change((float)$old['amount'], $amount) . ' تغییر کرد.');
     $pdo->commit();
     return ['success' => true];
 }
@@ -98,16 +99,17 @@ function h_mark_fee_paid(array $in, array $user): array
     $paid = in_bool($in, 'paid');
     $date = $paid ? (in_date($in, 'paid_at', 'تاریخ تسویه') ?? date('Y-m-d')) : null;
     q('UPDATE event_staff_fees SET paid_at = ? WHERE id = ?', [$date, $f['id']]);
-    log_action((int)$f['event_id'], $paid ? "دستمزد «{$f['full_name']}» تسویه شد." : "تسویه دستمزد «{$f['full_name']}» لغو شد.");
+    log_action((int)$f['event_id'], ($paid ? "دستمزد «{$f['full_name']}» تسویه شد" : "تسویه دستمزد «{$f['full_name']}» لغو شد") . ' (' . number_format((float)$f['amount']) . ' تومان).');
     return ['success' => true];
 }
 
 function h_delete_staff_fee(array $in, array $user): array
 {
-    $f = q_one('SELECT * FROM event_staff_fees WHERE id = ?', [in_id($in, 'id', 'دستمزد')]);
+    $f = q_one('SELECT f.*, ' . FEE_NAME_SQL . ' AS full_name FROM event_staff_fees f LEFT JOIN users u ON u.id = f.user_id WHERE f.id = ?', [in_id($in, 'id', 'دستمزد')]);
     if (!$f) throw new ApiError('ردیف دستمزد یافت نشد.', 404);
     event_access($user, (int)$f['event_id'], 'finance');
     q('DELETE FROM event_staff_fees WHERE id = ?', [$f['id']]);
+    log_action((int)$f['event_id'], "دستمزد «{$f['full_name']}» به مبلغ " . number_format((float)$f['amount']) . ' تومان' . ($f['paid_at'] ? " (تسویه‌شده در {$f['paid_at']})" : '') . ' حذف شد.');
     return ['success' => true];
 }
 
@@ -153,13 +155,24 @@ function h_get_reports(array $in, array $user): array
     $events = q_all("SELECT e.* FROM events e WHERE e.is_template = 0 AND $scope AND DATE(COALESCE(e.start_date, e.created_at)) BETWEEN ? AND ?", [...$sp, $from, $to]);
     $tot = ['events' => count($events), 'revenue' => 0, 'paid' => 0, 'outstanding' => 0, 'fees' => 0, 'profit' => 0, 'tbd_rows' => 0];
     $status = array_fill_keys(array_keys(EVENT_STATUSES), 0);
+    // پیش‌نویس و لغوشده درآمد و طلب نیستند؛ جدا جمع می‌شوند تا دیده شوند ولی ارقام اصلی را بزرگ نکنند
+    $excluded = [];
+    $committed = []; $active = [];
     $months = [];
     $receivables = [];
     foreach ($events as $e) {
         $f = event_finance((int)$e['id'], $e);
+        $status[$e['status']] = ($status[$e['status']] ?? 0) + 1;
+        if ($e['status'] !== 'cancelled') $active[] = (int)$e['id'];
+        if (!in_array($e['status'], COMMITTED_STATUSES, true)) {
+            $x = $excluded[$e['status']] ?? ['status' => $e['status'], 'events' => 0, 'total' => 0, 'paid' => 0, 'fees' => 0];
+            $x['events']++; $x['total'] += $f['total']; $x['paid'] += $f['paid']; $x['fees'] += $f['fees'];
+            $excluded[$e['status']] = $x;
+            continue;
+        }
+        $committed[] = (int)$e['id'];
         $tot['revenue'] += $f['total']; $tot['paid'] += $f['paid']; $tot['fees'] += $f['fees']; $tot['tbd_rows'] += $f['tbd'];
         if ($f['remaining'] > 0) { $tot['outstanding'] += $f['remaining']; $receivables[] = ['id' => (int)$e['id'], 'title' => $e['title'], 'start_date' => $e['start_date'], 'total' => $f['total'], 'paid' => $f['paid'], 'remaining' => $f['remaining']]; }
-        $status[$e['status']] = ($status[$e['status']] ?? 0) + 1;
         $m = jalali_month_key((string)($e['start_date'] ?? $e['created_at']));
         $months[$m] = $months[$m] ?? ['month' => $m, 'revenue' => 0, 'paid' => 0, 'events' => 0];
         $months[$m]['revenue'] += $f['total']; $months[$m]['paid'] += $f['paid']; $months[$m]['events']++;
@@ -167,19 +180,19 @@ function h_get_reports(array $in, array $user): array
     $tot['profit'] = $tot['revenue'] - $tot['fees'];
     ksort($months);
     usort($receivables, fn($a, $b) => $b['remaining'] <=> $a['remaining']);
-    $ids = array_map(fn($e) => (int)$e['id'], $events) ?: [0];
-    $in = implode(',', $ids);
+    $in = implode(',', $active ?: [0]);
+    $inCommitted = implode(',', $committed ?: [0]);
     $tasks = q_one("SELECT COUNT(*) AS total, SUM(is_done = 1) AS done, SUM(is_done = 0 AND due_at IS NOT NULL AND due_at < NOW()) AS overdue, SUM(has_issue = 1) AS issues FROM event_tasks WHERE event_id IN ($in)");
     $topStaff = q_all("SELECT u.id, u.full_name, u.rating_score, u.rating_count, COUNT(*) AS tasks, SUM(t.is_done = 1) AS done, COUNT(DISTINCT t.event_id) AS events
         FROM event_tasks t JOIN users u ON u.id = t.assignee_id WHERE t.event_id IN ($in) GROUP BY u.id ORDER BY done DESC, tasks DESC LIMIT 10");
     $topServices = q_all("SELECT SUBSTRING_INDEX(service_name, ' - ', 1) AS name, COUNT(*) AS cnt, COALESCE(SUM(frozen_price), 0) AS revenue
-        FROM event_services WHERE event_id IN ($in) GROUP BY name ORDER BY revenue DESC, cnt DESC LIMIT 10");
+        FROM event_services WHERE event_id IN ($inCommitted) GROUP BY name ORDER BY revenue DESC, cnt DESC LIMIT 10");
     $topVenues = q_all("SELECT v.name, COUNT(*) AS cnt, v.rating_score, v.rating_count FROM events e JOIN venues v ON v.id = e.venue_id WHERE e.id IN ($in) GROUP BY v.id ORDER BY cnt DESC LIMIT 5");
     $fin = $user['perms']['finance'];
-    if (!$fin) { foreach (['revenue', 'paid', 'outstanding', 'fees', 'profit'] as $k) unset($tot[$k]); $receivables = []; }
+    if (!$fin) { foreach (['revenue', 'paid', 'outstanding', 'fees', 'profit'] as $k) unset($tot[$k]); $receivables = []; $excluded = []; }
     return [
         'range' => ['from' => $from, 'to' => $to],
-        'totals' => $tot, 'status' => $status, 'months' => array_values($months), 'tasks' => $tasks,
+        'totals' => $tot, 'excluded' => array_values($excluded), 'status' => $status, 'months' => array_values($months), 'tasks' => $tasks,
         'top_staff' => $topStaff, 'top_services' => $topServices, 'top_venues' => $topVenues,
         'receivables' => array_slice($receivables, 0, 20),
     ];
@@ -201,7 +214,7 @@ function h_rate(array $in, array $user): array
         q('INSERT INTO ratings (event_id, target_type, target_id, score, comment, rated_by) VALUES (?, ?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE score = VALUES(score), comment = VALUES(comment), rated_by = VALUES(rated_by)', [$eventId, $type, $tid, $score, in_str($in, 'comment', 500) ?: null, $user['full_name']]);
     }
-    $agg = q_one('SELECT COALESCE(AVG(score), 0) AS avg, COUNT(*) AS cnt FROM ratings WHERE target_type = ? AND target_id = ?', [$type, $tid]);
-    q(($type === 'venue' ? 'UPDATE venues' : 'UPDATE users') . ' SET rating_score = ?, rating_count = ? WHERE id = ?', [round((float)$agg['avg'], 2), (int)$agg['cnt'], $tid]);
-    return ['success' => true, 'avg' => round((float)$agg['avg'], 2), 'count' => (int)$agg['cnt']];
+    refresh_ratings($type, [$tid]);
+    $r = q_one('SELECT rating_score, rating_count FROM ' . ($type === 'venue' ? 'venues' : 'users') . ' WHERE id = ?', [$tid]);
+    return ['success' => true, 'avg' => (float)($r['rating_score'] ?? 0), 'count' => (int)($r['rating_count'] ?? 0)];
 }

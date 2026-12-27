@@ -5,7 +5,7 @@
 // - چند API خواندنی (وظایف من، اعلان‌ها، مهمانان): اول شبکه، در صورت قطعی آخرین پاسخ
 // - هیچ درخواست تغییری (POST) کش نمی‌شود
 // ---------------------------------------------------------------
-const VERSION = 'evm-v5';
+const VERSION = 'evm-v6';
 const SHELL = `${VERSION}-shell`;
 const API = `${VERSION}-api`;
 const OFFLINE_ACTIONS = ['me', 'get_branding', 'get_my_tasks', 'get_notifications', 'get_guests'];
@@ -50,6 +50,10 @@ self.addEventListener('fetch', (e) => {
   }
   if (url.pathname.includes('/assets/') || url.pathname.includes('/icons/')) {
     // فایل‌های نسخه‌دار: اول کش
-    e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => { const copy = res.clone(); caches.open(SHELL).then((c) => c.put(req, copy)); return res; })));
+    e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+      // پاسخ خطا (مثلاً ۴۰۴ هنگام آپلود نسخه جدید) ذخیره نمی‌شود؛ وگرنه برنامه تا پاک شدن کش خراب می‌ماند
+      if (res.ok) { const copy = res.clone(); caches.open(SHELL).then((c) => c.put(req, copy)); }
+      return res;
+    })));
   }
 });

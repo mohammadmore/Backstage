@@ -10,6 +10,7 @@ import { Icons } from '../components/Icons';
  */
 export default function CheckinPage({ eventId, onBack }) {
     const [data, setData] = useState(null);
+    const [loadError, setLoadError] = useState('');
     const [scanning, setScanning] = useState(false);
     const [result, setResult] = useState(null); // {kind: ok|already|error, guest?, message?}
     const [q, setQ] = useState('');
@@ -20,7 +21,9 @@ export default function CheckinPage({ eventId, onBack }) {
     const lastRef = useRef({ text: '', at: 0 });
     const busyRef = useRef(false);
 
-    const load = async () => { const r = await api('get_guests', null, { event_id: eventId }); if (r) setData(r); };
+    const load = async () => { const r = await api('get_guests', null, { event_id: eventId }, { silent: true, onError: (status, msg) => setLoadError(status === 0 ? 'ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید.' : msg || 'فهرست مهمانان باز نشد.') });
+        if (r) { setLoadError(''); setData(r); }
+    };
     useEffect(() => { load(); return () => stop(); }, [eventId]);
 
     const feedback = (kind) => {
@@ -34,15 +37,25 @@ export default function CheckinPage({ eventId, onBack }) {
     const checkin = async (payload) => {
         if (busyRef.current) return;
         busyRef.current = true;
-        const r = await api('guest_checkin', { event_id: eventId, ...payload }, {}, { silent: true });
+        let status = 0, message = '';
+        const r = await api('guest_checkin', { event_id: eventId, ...payload }, {}, { silent: true, onError: (s, m) => { status = s; message = m; } });
         busyRef.current = false;
         if (r) { setResult({ kind: r.status === 'already' ? 'already' : 'ok', guest: r.guest }); feedback(r.status === 'already' ? 'warn' : 'ok'); load(); }
-        else { setResult({ kind: 'error', message: 'کد نامعتبر است یا مربوط به این رویداد نیست.' }); feedback('error'); }
+        else {
+            // قطعی شبکه نباید «کد نامعتبر» دیده شود؛ مهمان واقعی پشت در می‌ماند
+            const offline = status === 0 || status >= 500;
+            setResult(offline
+                ? { kind: 'offline', message: payload.token ? 'پذیرش ثبت نشد. اینترنت را بررسی کنید، کارت را از جلوی دوربین بردارید و دوباره نشان دهید.' : 'پذیرش ثبت نشد. اینترنت را بررسی کنید و دوباره بزنید.' }
+                : { kind: 'error', message: status === 404 ? 'کد نامعتبر است یا مربوط به این رویداد نیست.' : message || 'پذیرش ثبت نشد.' });
+            feedback('error');
+        }
     };
 
     const onCode = (text) => {
         const now = Date.now();
-        if (text === lastRef.current.text && now - lastRef.current.at < 3000) return; // جلوگیری از اسکن تکراری پشت‌سرهم
+        // تا وقتی همان کارت جلوی دوربین است زمان تازه می‌شود؛ فقط پس از ۳ ثانیه نبودن دوباره خوانده می‌شود
+        if (text === lastRef.current.text && now - lastRef.current.at < 3000) { lastRef.current.at = now; return; }
+        if (busyRef.current) return; // پاسخ کارت قبلی هنوز نرسیده؛ این کارت در فریم‌های بعدی خوانده می‌شود
         lastRef.current = { text, at: now };
         checkin({ token: text });
     };
@@ -84,10 +97,20 @@ export default function CheckinPage({ eventId, onBack }) {
         tick();
     };
 
+    const R = { ok: 'bg-emerald-600', already: 'bg-amber-500', error: 'bg-red-600', offline: 'bg-slate-700' };
+    const blocked = data && data.can_checkin === false ? 'شما اجازه پذیرش مهمانان این رویداد را ندارید.' : !data && loadError;
+    if (blocked) return (
+        <div className="max-w-xl mx-auto py-16 text-center space-y-4">
+            <p className="text-slate-700 dark:text-slate-200 font-semibold" role="alert">{blocked}</p>
+            <div className="flex justify-center gap-2">
+                {!data && <button type="button" onClick={load} className="btn-grad px-4 py-2 rounded-xl font-semibold">تلاش دوباره</button>}
+                <button type="button" onClick={onBack} className="glass border px-4 py-2 rounded-xl font-semibold">بازگشت</button>
+            </div>
+        </div>
+    );
     if (!data) return <p className="text-center py-20 text-slate-500 pulse-text">در حال بارگذاری...</p>;
     const checked = data.guests.filter(g => g.checked_in_at).length;
     const list = q.trim() ? data.guests.filter(g => matches(q, g.full_name, g.organization)).slice(0, 30) : [];
-    const R = { ok: 'bg-emerald-600', already: 'bg-amber-500', error: 'bg-red-600' };
 
     return (
         <div className="max-w-xl mx-auto py-5 fade-in space-y-4">
@@ -113,7 +136,7 @@ export default function CheckinPage({ eventId, onBack }) {
 
             {result && (
                 <div className={`${R[result.kind]} text-white rounded-3xl p-5 slide-up`} role="status" aria-live="assertive">
-                    <div className="text-sm opacity-90">{result.kind === 'ok' ? 'خوش آمدید ✓' : result.kind === 'already' ? 'قبلاً پذیرش شده است' : 'خطا'}</div>
+                    <div className="text-sm opacity-90">{result.kind === 'ok' ? 'خوش آمدید ✓' : result.kind === 'already' ? 'قبلاً پذیرش شده است' : result.kind === 'offline' ? 'اتصال برقرار نیست' : 'خطا'}</div>
                     {result.guest ? (
                         <>
                             <div className="text-2xl font-bold mt-1">{toPersianNum(result.guest.full_name)}</div>

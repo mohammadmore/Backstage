@@ -75,15 +75,21 @@ function sms_send_now(string $phone, string $message): array
     return [false, mb_substr('کاوه‌نگار: ' . ($json['return']['message'] ?? "HTTP $code"), 0, 250)];
 }
 
-/** پردازش صف (پس از پاسخ به کاربر و در cron) */
+/**
+ * پردازش صف (پس از پاسخ به کاربر و در cron).
+ * هر پیامک پیش از ارسال با یک UPDATE اتمی «گرفته» می‌شود تا دو اجرای هم‌زمان آن را دو بار نفرستند.
+ */
 function sms_process_queue(int $limit = 20): int
 {
-    $rows = q_all("SELECT * FROM sms_queue WHERE status = 'pending' AND attempts < 3 ORDER BY id ASC LIMIT " . (int)$limit);
+    // اجرایی که وسط ارسال قطع شده باشد (مثلاً ری‌استارت هاست) پیامکش را در حالت «در حال ارسال» جا می‌گذارد
+    q("UPDATE sms_queue SET status = IF(attempts >= 3, 'failed', 'pending'), error = 'ارسال قبلی نیمه‌کاره ماند' WHERE status = 'sending' AND locked_at < (NOW() - INTERVAL 10 MINUTE)");
+    $rows = q_all("SELECT id, phone, message FROM sms_queue WHERE status = 'pending' AND attempts < 3 ORDER BY id ASC LIMIT " . (int)$limit);
     $sent = 0;
     foreach ($rows as $r) {
+        if (q("UPDATE sms_queue SET status = 'sending', locked_at = NOW(), attempts = attempts + 1 WHERE id = ? AND status = 'pending'", [$r['id']])->rowCount() !== 1) continue;
         [$ok, $err] = sms_send_now($r['phone'], $r['message']);
-        if ($ok) { q("UPDATE sms_queue SET status = 'sent', sent_at = NOW(), attempts = attempts + 1, error = NULL WHERE id = ?", [$r['id']]); $sent++; }
-        else q("UPDATE sms_queue SET attempts = attempts + 1, error = ?, status = IF(attempts + 1 >= 3, 'failed', 'pending') WHERE id = ?", [$err, $r['id']]);
+        if ($ok) { q("UPDATE sms_queue SET status = 'sent', sent_at = NOW(), error = NULL WHERE id = ?", [$r['id']]); $sent++; }
+        else q("UPDATE sms_queue SET error = ?, status = IF(attempts >= 3, 'failed', 'pending') WHERE id = ?", [$err, $r['id']]);
     }
     return $sent;
 }

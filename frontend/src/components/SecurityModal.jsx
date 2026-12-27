@@ -15,6 +15,13 @@ export default function SecurityModal({ user, onDone, onClose, forced = false, o
     const [busy, setBusy] = useState(false);
 
     const begin = async () => { setBusy(true); const r = await api('twofa_setup_begin', {}); setBusy(false); if (r) setSetup(r); };
+    // تعویض گوشی: سرور برای جایگزین کردن برنامه قبلی، رمز عبور را می‌خواهد
+    const replacePhone = async () => {
+        const v = await formDialog({ title: 'تعویض گوشی', message: 'پس از اسکن کد جدید، برنامه گوشی قبلی و کدهای پشتیبان قبلی از کار می‌افتند.', fields: [{ name: 'password', label: 'رمز عبور فعلی', type: 'password', required: true }], confirmText: 'ادامه' });
+        if (!v) return;
+        const r = await api('twofa_setup_begin', { password: v.password });
+        if (r) { setCode(''); setSetup(r); }
+    };
     const confirm = async (e) => {
         e.preventDefault();
         setBusy(true);
@@ -61,6 +68,7 @@ export default function SecurityModal({ user, onDone, onClose, forced = false, o
                     {user.totp_enabled ? (
                         <>
                             <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-4">✓ ورود دومرحله‌ای برای حساب شما فعال است.</p>
+                            {!forced && <button type="button" onClick={replacePhone} className="w-full mb-2 py-3 rounded-xl glass-soft border font-semibold">تعویض گوشی</button>}
                             {!forced && <button type="button" onClick={disable} className="w-full py-3 rounded-xl border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 font-semibold hover:bg-red-50 dark:hover:bg-red-900/20">غیرفعال کردن</button>}
                         </>
                     ) : <button type="button" disabled={busy} onClick={begin} className="w-full py-3 rounded-xl btn-grad font-bold">شروع فعال‌سازی</button>}

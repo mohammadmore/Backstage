@@ -1,16 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { SlideGroup } from '../lib/motion';
 import { api } from '../lib/api';
-import { toPersianNum, toJalaliDate, toJalaliDateTime, statusInfo, EVENT_STATUS, matches, parseDate, PAY_STATUS, dueLabel } from '../lib/utils';
+import { toPersianNum, toJalaliDate, toJalaliDateTime, statusInfo, isClosed, EVENT_STATUS, matches, parseDate, PAY_STATUS, dueLabel } from '../lib/utils';
 import { toast, confirmDialog, formDialog } from '../lib/ui';
 import { navigate } from '../lib/router';
 import { Icons } from '../components/Icons';
 
 const FILTERS = [
-    { id: 'active', label: 'جاری', test: (e) => e.status !== 'completed' },
+    { id: 'active', label: 'جاری', test: (e) => !isClosed(e) },
     { id: 'all', label: 'همه', test: () => true },
     ...Object.entries(EVENT_STATUS).map(([k, v]) => ({ id: k, label: v.label, test: (e) => e.status === k })),
-    { id: 'debt', label: 'بدهکار', test: (e) => e.fin && e.fin.remaining > 0 && e.status !== 'draft', finance: true },
+    { id: 'debt', label: 'بدهکار', test: (e) => e.fin && e.fin.remaining > 0 && e.status !== 'draft' && e.status !== 'cancelled', finance: true },
     { id: 'overdue', label: 'دارای کار عقب‌افتاده', test: (e) => Number(e.overdue_count) > 0 },
     { id: 'archived', label: '🗄 بایگانی', test: () => true, archive: true },
 ];
@@ -50,7 +50,7 @@ export default function EventDashboard({ onOpen, onNewEvent, refreshKey, user })
     };
     const archiveAllCompleted = async () => {
         const n = archCount.completed_active;
-        if (!await confirmDialog({ title: 'بایگانی رویدادهای پایان‌یافته', message: `${toPersianNum(n)} رویداد پایان‌یافته به بایگانی منتقل می‌شود. اطلاعات آن‌ها حذف نمی‌شود و هر زمان قابل بازگرداندن است.`, confirmText: `بایگانی ${toPersianNum(n)} رویداد` })) return;
+        if (!await confirmDialog({ title: 'بایگانی رویدادهای پایان‌یافته و لغوشده', message: `${toPersianNum(n)} رویداد پایان‌یافته یا لغوشده به بایگانی منتقل می‌شود. اطلاعات آن‌ها حذف نمی‌شود و هر زمان قابل بازگرداندن است.`, confirmText: `بایگانی ${toPersianNum(n)} رویداد` })) return;
         const r = await api('archive_events', { all_completed: 1 });
         if (r) { toast(`${toPersianNum(r.count)} رویداد بایگانی شد.`); refreshAll(); }
     };
@@ -93,7 +93,7 @@ export default function EventDashboard({ onOpen, onNewEvent, refreshKey, user })
     const f = FILTERS.find(x => x.id === filter) || FILTERS[0];
     const list = all.filter(f.test).filter(e => matches(query, e.title, e.org_name, e.venue_name, e.contact_name, String(e.id))).sort(SORTS[sort]?.fn || SORTS.upcoming.fn);
     const countFor = (fx) => fx.archive ? archCount.archived : (eventsList || []).filter(fx.test).length;
-    const canArchive = (ev) => perms.tasks && ev.status === 'completed';
+    const canArchive = (ev) => perms.tasks && isClosed(ev);
     const filters = FILTERS.filter(fx => !fx.finance || perms.finance);
 
     return (
@@ -143,10 +143,10 @@ export default function EventDashboard({ onOpen, onNewEvent, refreshKey, user })
                 </select>
             </div>
 
-            {!isArchive && perms.tasks && archCount.completed_active > 0 && (filter === 'all' || filter === 'completed') && (
+            {!isArchive && perms.tasks && archCount.completed_active > 0 && (filter === 'all' || filter === 'completed' || filter === 'cancelled') && (
                 <div className="glass-soft border rounded-2xl px-4 py-3 mb-5 flex flex-wrap items-center justify-between gap-3 text-sm">
-                    <span className="text-slate-600 dark:text-slate-300">{toPersianNum(archCount.completed_active)} رویداد پایان‌یافته در داشبورد است. با بایگانی، فهرست جاری خلوت‌تر می‌شود.</span>
-                    <button type="button" onClick={archiveAllCompleted} className="glass border px-4 py-2 rounded-xl font-semibold text-violet-700 dark:text-violet-300">🗄 بایگانی همه پایان‌یافته‌ها</button>
+                    <span className="text-slate-600 dark:text-slate-300">{toPersianNum(archCount.completed_active)} رویداد پایان‌یافته یا لغوشده در داشبورد است. با بایگانی، فهرست جاری خلوت‌تر می‌شود.</span>
+                    <button type="button" onClick={archiveAllCompleted} className="glass border px-4 py-2 rounded-xl font-semibold text-violet-700 dark:text-violet-300">🗄 بایگانی همه این رویدادها</button>
                 </div>
             )}
             {isArchive && (

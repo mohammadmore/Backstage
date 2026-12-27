@@ -6,7 +6,7 @@ import { toast, confirmDialog } from '../lib/ui';
 import { api } from '../lib/api';
 import { NumInput } from '../components/NumInput';
 
-export default function StaffForm({ onSave, editItem, mdStaff }) {
+export default function StaffForm({ onSave, editItem, mdStaff, canAdmin = false }) {
     const [form, setForm] = useState({ full_name: '', username: '', password: '', phone: '', phone2: '', is_shadow: false, can_delegate: false, iban: '', skillInput: '', skills: [], avatar: '' });
     const empty = { full_name: '', username: '', password: '', phone: '', phone2: '', is_shadow: false, can_delegate: false, iban: '', skillInput: '', skills: [], avatar: '', role: 'staff', default_fee: '' };
     useEffect(() => {
@@ -15,7 +15,7 @@ export default function StaffForm({ onSave, editItem, mdStaff }) {
         } else setForm(empty);
     }, [editItem]);
     const addSkill = () => { const v = form.skillInput.trim(); if(!v) return; setForm({...form, skills: form.skills.includes(v) ? form.skills : [...form.skills, v], skillInput: ''}); };
-    const submit = () => {
+    const submit = async () => {
         if(!form.full_name.trim()) return toast("نام الزامی است.", "warning");
         const wasShadow = editItem && isOn(editItem.is_shadow);
         if(!form.is_shadow) {
@@ -26,6 +26,7 @@ export default function StaffForm({ onSave, editItem, mdStaff }) {
         const pending = form.skillInput.trim();
         const skills = pending && !form.skills.includes(pending) ? [...form.skills, pending] : form.skills;
         const { skillInput, ...payload } = form;
+        if (form.role === 'admin' && editItem?.role !== 'admin' && !(await confirmDialog({ title: 'دسترسی مدیر کل', message: `«${form.full_name.trim()}» به همه رویدادها، امور مالی، کاربران، تنظیمات و پشتیبان‌ها دسترسی کامل خواهد داشت. ادامه می‌دهید؟`, confirmText: 'بله، مدیر کل شود', danger: true }))) return;
         onSave('staff', { ...payload, skills }, editItem ? editItem.id : null);
     };
     return (
@@ -36,6 +37,7 @@ export default function StaffForm({ onSave, editItem, mdStaff }) {
                         <option value="staff">کارمند (فقط وظایف خودش)</option>
                         <option value="manager">مدیر پروژه (رویدادهای سپرده‌شده)</option>
                         <option value="accountant">حسابدار (بخش مالی همه رویدادها)</option>
+                        {canAdmin && <option value="admin">مدیر کل (دسترسی کامل به همه بخش‌ها)</option>}
                     </select>
                 </label>
                 <label className="block text-sm text-slate-700 dark:text-slate-300">دستمزد پیش‌فرض هر رویداد (تومان)

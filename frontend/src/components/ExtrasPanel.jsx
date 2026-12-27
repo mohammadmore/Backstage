@@ -23,6 +23,7 @@ export default function ExtrasPanel({ eventId, taskId = null, tasks = [], curren
 
     const upload = async (files) => {
         for (const f of Array.from(files || [])) {
+            if (data.max_bytes && f.size > data.max_bytes) { toast(`حجم «${f.name}» (${fileSize(f.size)}) بیشتر از حد مجاز ${fileSize(data.max_bytes)} است.`, 'error'); continue; }
             const r = await apiUpload('upload_attachment', { event_id: eventId, task_id: taskId || noteTask || '' }, f);
             if (r) toast(`«${f.name}» بارگذاری شد.`);
         }
@@ -49,7 +50,7 @@ export default function ExtrasPanel({ eventId, taskId = null, tasks = [], curren
                     <div onDragOver={e => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={e => { e.preventDefault(); setDrag(false); upload(e.dataTransfer.files); }}
                         className={`mb-3 border-2 border-dashed rounded-2xl p-4 text-center transition-colors ${drag ? 'border-violet-500 bg-grad-soft' : 'border-violet-200 dark:border-white/15'}`}>
                         <button type="button" onClick={() => fileRef.current.click()} className="btn-grad px-4 py-2 rounded-xl font-semibold text-sm">انتخاب فایل</button>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">یا فایل را اینجا رها کنید — PDF، تصویر، Word، Excel، فایل فشرده (حداکثر ۱۰ مگابایت)</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">یا فایل را اینجا رها کنید — PDF، تصویر، Word، Excel، فایل فشرده (حداکثر {fileSize(data.max_bytes)})</p>
                         {!taskId && tasks.length > 0 && (
                             <select aria-label="مربوط به وظیفه" value={noteTask} onChange={e => setNoteTask(e.target.value)} className="mt-3 glass-field border rounded-lg px-2 py-1.5 text-xs max-w-full">
                                 <option value="">مربوط به کل رویداد</option>

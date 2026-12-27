@@ -44,7 +44,7 @@ function h_get_calendar(array $in, array $user): array
     $n = count($rows);
     for ($i = 0; $i < $n; $i++) for ($j = $i + 1; $j < $n; $j++) {
         $a = $rows[$i]; $b = $rows[$j];
-        if ($a['status'] === 'completed' || $b['status'] === 'completed') continue;
+        if (array_intersect([$a['status'], $b['status']], ['completed', 'cancelled'])) continue;
         $wa = $win[(int)$a['id']]; $wb = $win[(int)$b['id']];
         if ($wa[0] >= $wb[1] || $wb[0] >= $wa[1]) continue;
         if ($a['venue_id'] && (int)$a['venue_id'] === (int)$b['venue_id']) {
@@ -77,7 +77,7 @@ function h_check_conflicts(array $in, array $user): array
     if (!$start) return ['venue' => [], 'venues_busy' => (object)[]];
     $w = event_window($start, $end);
     $rows = q_all("SELECT e.id, e.title, e.venue_id, e.start_date, e.end_date FROM events e
-        WHERE e.id <> ? AND e.is_template = 0 AND e.status <> 'completed' AND e.archived_at IS NULL AND e.venue_id IS NOT NULL AND e.start_date IS NOT NULL
+        WHERE e.id <> ? AND e.is_template = 0 AND e.status NOT IN " . CLOSED_STATUS_SQL . " AND e.archived_at IS NULL AND e.venue_id IS NOT NULL AND e.start_date IS NOT NULL
           AND e.start_date < ? AND COALESCE(e.end_date, DATE_ADD(e.start_date, INTERVAL 12 HOUR)) > ?", [$exclude, date('Y-m-d H:i:s', $w[1]), date('Y-m-d H:i:s', $w[0])]);
     $busy = [];
     foreach ($rows as $r) $busy[(int)$r['venue_id']][] = $r['title'];
@@ -90,7 +90,7 @@ function h_get_overdue(array $in, array $user): array
     [$where, $params] = event_scope_sql($user);
     return q_all("SELECT t.id, t.title, t.due_at, t.timing_tag, t.event_id, e.title AS event_title, u.full_name AS assignee_name
         FROM event_tasks t JOIN events e ON e.id = t.event_id LEFT JOIN users u ON u.id = t.assignee_id
-        WHERE t.is_done = 0 AND t.due_at IS NOT NULL AND t.due_at < NOW() AND e.is_template = 0 AND e.status <> 'completed' AND e.archived_at IS NULL AND $where
+        WHERE t.is_done = 0 AND t.due_at IS NOT NULL AND t.due_at < NOW() AND e.is_template = 0 AND e.status NOT IN " . CLOSED_STATUS_SQL . " AND e.archived_at IS NULL AND $where
         ORDER BY t.due_at ASC LIMIT 300", $params);
 }
 
@@ -112,6 +112,8 @@ function h_duplicate_event(array $in, array $user): array
     $copyAssignees = !$asTemplate && in_bool($in, 'copy_assignees');
     $guests = $asTemplate ? (int)$src['guest_count'] : (in_int($in, 'guest_count', 0, 1000000, 'تعداد مهمانان') ?? (int)$src['guest_count']);
     $managerId = $user['role'] === 'manager' ? (int)$user['id'] : ($asTemplate ? null : ($src['manager_id'] !== null ? (int)$src['manager_id'] : null));
+    // مدیر رویداد مبدا ممکن است دیگر مدیر پروژه نباشد
+    if ($managerId !== null && $user['role'] !== 'manager' && !q_val("SELECT id FROM users WHERE id = ? AND role = 'manager'", [$managerId])) $managerId = null;
     $venueId = $asTemplate ? $src['venue_id'] : (array_key_exists('venue_id', $in) ? in_int($in, 'venue_id', 1, null, 'مکان') : $src['venue_id']);
 
     $pdo = db();
@@ -141,6 +143,7 @@ function h_duplicate_event(array $in, array $user): array
         if ($t['depends_on_id'] && isset($map[(int)$t['depends_on_id']])) q('UPDATE event_tasks SET depends_on_id = ? WHERE id = ?', [$map[(int)$t['depends_on_id']], $map[(int)$t['id']]]);
     }
     log_action($newId, $asTemplate ? "قالب از روی رویداد «{$src['title']}» ساخته شد." : "پرونده از روی «{$src['title']}» کپی شد.");
+    if (!$asTemplate) notify_new_manager($managerId, $newId, $title);
     $pdo->commit();
     if ($copyAssignees) {
         $byUser = [];
@@ -165,6 +168,7 @@ function delete_event_cascade(int $id): void
 {
     $files = q_all('SELECT stored_name FROM attachments WHERE event_id = ?', [$id]);
     $delegIds = array_map('intval', array_column(q_all('SELECT id FROM delegations WHERE event_id = ?', [$id]), 'id'));
+    $rated = q_all('SELECT DISTINCT target_type, target_id FROM ratings WHERE event_id = ?', [$id]);
     $pdo = db();
     $pdo->beginTransaction();
     try {
@@ -176,6 +180,8 @@ function delete_event_cascade(int $id): void
             q("DELETE FROM notifications WHERE type = 'delegation' AND ref_id IN (" . implode(',', $delegIds) . ')');
         }
         q('DELETE FROM events WHERE id = ?', [$id]);
+        // امتیازهای این رویداد پاک شد؛ میانگین مکان و همکاران هم باید از نو حساب شود
+        foreach (['venue', 'staff'] as $type) refresh_ratings($type, array_column(array_filter($rated, fn($r) => $r['target_type'] === $type), 'target_id'));
         $pdo->commit();
     } catch (Throwable $e) {
         $pdo->rollBack();
@@ -199,7 +205,7 @@ function h_delete_event(array $in, array $user): array
 }
 
 /**
- * بایگانی یک یا چند رویداد (event_ids) یا همه رویدادهای پایان‌یافته در دسترس (all_completed=1).
+ * بایگانی یک یا چند رویداد (event_ids) یا همه رویدادهای پایان‌یافته و لغوشده در دسترس (all_completed=1).
  * رویداد بایگانی‌شده از داشبورد اصلی، داشبورد همکاران و هشدارهای عقب‌افتادگی حذف می‌شود
  * ولی در تقویم و گزارش‌ها باقی می‌ماند.
  */
@@ -207,7 +213,7 @@ function h_archive_events(array $in, array $user): array
 {
     if (!empty($in['all_completed'])) {
         [$where, $params] = event_scope_sql($user);
-        $ids = array_map('intval', array_column(q_all("SELECT e.id FROM events e WHERE e.is_template = 0 AND e.archived_at IS NULL AND e.status = 'completed' AND $where", $params), 'id'));
+        $ids = array_map('intval', array_column(q_all('SELECT e.id FROM events e WHERE e.is_template = 0 AND e.archived_at IS NULL AND e.status IN ' . CLOSED_STATUS_SQL . " AND $where", $params), 'id'));
     } else {
         $ids = array_values(array_unique(array_filter(array_map('intval', (array)($in['event_ids'] ?? [])))));
         if (!$ids) throw new ApiError('رویدادی انتخاب نشده است.');
@@ -240,6 +246,6 @@ function h_archive_count(array $in, array $user): array
     [$where, $params] = event_scope_sql($user);
     return [
         'archived' => (int)q_val("SELECT COUNT(*) FROM events e WHERE e.is_template = 0 AND e.archived_at IS NOT NULL AND $where", $params),
-        'completed_active' => (int)q_val("SELECT COUNT(*) FROM events e WHERE e.is_template = 0 AND e.archived_at IS NULL AND e.status = 'completed' AND $where", $params),
+        'completed_active' => (int)q_val('SELECT COUNT(*) FROM events e WHERE e.is_template = 0 AND e.archived_at IS NULL AND e.status IN ' . CLOSED_STATUS_SQL . " AND $where", $params),
     ];
 }

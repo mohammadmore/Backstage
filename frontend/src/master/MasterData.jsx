@@ -131,6 +131,24 @@ export default function MasterData({ md, reload, tab = 'categories', onTabChange
                 ))}
             </SlideGroup>
 
+            {/* مدیران کل جدا از همکاران‌اند: وظیفه نمی‌گیرند و در ترتیب فهرست نیستند */}
+            {tab === 'staff' && (md.admins || []).length > 0 && (
+                <section className="glass border rounded-2xl p-4 mb-6" aria-labelledby="admins-h">
+                    <h2 id="admins-h" className="font-bold text-slate-800 dark:text-white mb-2">مدیران کل</h2>
+                    <ul className="space-y-2">
+                        {md.admins.map(a => (
+                            <li key={a.id} className="glass-soft border rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                                <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">{toPersianNum(a.full_name)} <span className="text-xs font-normal text-slate-500" dir="ltr">{a.username}</span></span>
+                                <span className="flex gap-1 shrink-0">
+                                    <button type="button" onClick={() => startEdit(a)} className="p-2 text-blue-600 rounded-lg" aria-label={`ویرایش ${a.full_name}`}><Icons.Edit /></button>
+                                    <button type="button" onClick={() => deleteItem(a)} className="p-2 text-red-500 rounded-lg" aria-label={`حذف ${a.full_name}`}><Icons.Trash /></button>
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+
             {/* موبایل: فرم به‌صورت پیش‌فرض بسته است تا لیست مستقیم دیده شود */}
             {!showForm && (
                 <button type="button" onClick={() => setFormOpen(true)} className="btn-grad lg:hidden w-full mb-4 text-white py-3.5 rounded-2xl font-bold flex items-center justify-center gap-2"><Icons.Plus /> افزودن {tabInfo.noun} جدید</button>
@@ -150,7 +168,7 @@ export default function MasterData({ md, reload, tab = 'categories', onTabChange
                             <button type="button" disabled={busy} onClick={saveCategory} className={`w-full text-white p-3.5 rounded-xl font-bold transition-colors disabled:opacity-60 ${editItem ? 'bg-blue-600 hover:bg-blue-700' : 'bg-green-600 hover:bg-green-700'}`}>{editItem ? 'ذخیره تغییرات' : 'ثبت دسته‌بندی'}</button>
                         </div>
                     )}
-                    {tab === 'staff' && <StaffForm key={'s' + formKey} onSave={saveItem} mdStaff={md.staff || []} editItem={editItem} />}
+                    {tab === 'staff' && <StaffForm key={'s' + formKey} onSave={saveItem} mdStaff={md.staff || []} canAdmin={!!md.admins} editItem={editItem} />}
                     {tab === 'orgs' && <OrgForm key={'o' + formKey} onSave={saveItem} editItem={editItem} />}
                     {tab === 'venues' && <VenueForm key={'v' + formKey} onSave={saveItem} editItem={editItem} />}
                     {tab === 'services' && <ServiceForm key={'sv' + formKey} onSave={saveItem} categories={md.categories || []} editItem={editItem} />}

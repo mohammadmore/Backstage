@@ -105,6 +105,10 @@ export default function PortalPage({ token }) {
                 <h2 id="ap-h" className="font-bold text-lg text-slate-800 dark:text-white mb-2">تایید پیش‌فاکتور</h2>
                 {ev.client_approved_at && !ev.approval_outdated ? (
                     <p className="text-emerald-700 dark:text-emerald-400 font-semibold">✓ این پیش‌فاکتور در {toJalaliDateTime(ev.client_approved_at)} توسط {ev.client_approved_name}{ev.client_approved_total !== null && <> به مبلغ <span dir="ltr">{formatMoney(ev.client_approved_total)}</span> تومان</>} تایید شده است.{ev.client_note && <span className="block text-sm font-normal text-slate-600 dark:text-slate-300 mt-1">توضیح: {ev.client_note}</span>}</p>
+                ) : ev.status === 'cancelled' ? (
+                    <p className="text-sm text-slate-600 dark:text-slate-300">این رویداد لغو شده است و پیش‌فاکتور آن قابل تایید نیست.</p>
+                ) : f.tbd > 0 ? (
+                    <p className="text-sm text-slate-600 dark:text-slate-300">قیمت {toPersianNum(f.tbd)} ردیف هنوز نهایی نشده است. پس از تکمیل قیمت‌ها، می‌توانید پیش‌فاکتور را از همین صفحه تایید کنید.</p>
                 ) : (
                     <form onSubmit={approve} className="space-y-3">
                         {ev.approval_outdated && (

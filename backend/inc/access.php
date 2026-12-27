@@ -55,11 +55,25 @@ function is_event_member(int $userId, int $eventId): bool
 // ---------------------------------------------------------------
 // اعلان‌ها (داخل برنامه + پیامک)
 // ---------------------------------------------------------------
+/** مدیر پروژه رویداد، فقط اگر هنوز نقش مدیر پروژه دارد (۰ = ندارد) */
+function event_manager_id(int $eventId): int
+{
+    return (int)(q_val("SELECT e.manager_id FROM events e JOIN users u ON u.id = e.manager_id AND u.role = 'manager' WHERE e.id = ?", [$eventId]) ?? 0);
+}
+
+/** خبر سپرده شدن رویداد به مدیر پروژه (وقتی خودش این کار را نکرده باشد) */
+function notify_new_manager(?int $managerId, int $eventId, string $title): void
+{
+    $me = current_user();
+    if (!$managerId || ($me && (int)$me['id'] === $managerId)) return;
+    notify($managerId, "مدیریت رویداد «{$title}» به شما سپرده شد.", 'info', $eventId);
+}
+
 /** مدیران کل (صندوق مشترک) + مدیر پروژه رویداد */
 function notify_event_managers(int $eventId, string $msg, string $type = 'info', ?int $refId = null, ?string $smsKey = null): void
 {
     notify(0, $msg, $type, $refId ?? $eventId);
-    $mgr = (int)(q_val('SELECT manager_id FROM events WHERE id = ?', [$eventId]) ?? 0);
+    $mgr = event_manager_id($eventId);
     if ($mgr) notify($mgr, $msg, $type, $refId ?? $eventId);
     if ($smsKey && sms_enabled($smsKey)) {
         $ids = array_map('intval', array_column(q_all("SELECT id FROM users WHERE role IN ('" . implode("','", ADMIN_ROLES) . "') AND phone <> ''"), 'id'));
@@ -92,10 +106,21 @@ function due_from_offset(?string $start, ?int $offsetMin): ?string
     return date('Y-m-d H:i:s', strtotime($start) + $offsetMin * 60);
 }
 
-/** پس از تغییر زمان شروع رویداد، موعد وظایفی که نسبت به شروع تعریف شده‌اند جابجا می‌شوند */
-function recompute_due_dates(int $eventId): void
+/**
+ * پس از تغییر زمان رویداد، موعد وظایف جابجا می‌شود.
+ * موعد نسبت به شروع ذخیره شده است؛ پس وظایف فازهای وابسته به پایان («پایان رویداد» و «پس‌تولید») که هنوز
+ * موعد پیش‌فرض دارند، اول با پایان جدید هماهنگ می‌شوند. موعدی که دستی تعیین شده فقط با شروع رویداد جابجا می‌شود.
+ */
+function recompute_due_dates(int $eventId, ?string $oldStart, ?string $oldEnd): void
 {
-    $start = q_val('SELECT start_date FROM events WHERE id = ?', [$eventId]);
+    $ev = q_one('SELECT start_date, end_date FROM events WHERE id = ?', [$eventId]);
+    $start = $ev['start_date'] ?? null;
+    foreach (TIMING_DEFAULT_OFFSET as $timing => $v) {
+        if (is_int($v)) continue;
+        // حالت بدون پایان هم پیش‌فرض حساب می‌شود: وظیفه‌ای که پیش از معلوم شدن پایان ساخته شده است
+        $was = array_values(array_unique([default_due_offset($timing, $oldStart, $oldEnd), default_due_offset($timing, $oldStart, null)]));
+        q('UPDATE event_tasks SET due_offset_min = ? WHERE event_id = ? AND timing_tag = ? AND due_offset_min IN (' . implode(',', $was) . ')', [default_due_offset($timing, $start, $ev['end_date'] ?? null), $eventId, $timing]);
+    }
     if ($start) {
         q('UPDATE event_tasks SET due_at = DATE_ADD(?, INTERVAL due_offset_min MINUTE) WHERE event_id = ? AND due_offset_min IS NOT NULL', [$start, $eventId]);
     } else {
@@ -143,6 +168,16 @@ function approval_outdated(int $eventId, array $ev): bool
     return !empty($ev['client_approved_at']) && $h !== '' && !hash_equals($h, invoice_hash($eventId, $ev));
 }
 
+/** میانگین امتیاز همکاران یا مکان‌ها از روی جدول ratings (ids خالی = همه) */
+function refresh_ratings(string $type, ?array $ids = null): void
+{
+    if ($ids === []) return;
+    $table = $type === 'venue' ? 'venues' : 'users';
+    $target = $type === 'venue' ? 'venue' : 'staff';
+    q("UPDATE `$table` x LEFT JOIN (SELECT target_id, AVG(score) AS a, COUNT(*) AS c FROM ratings WHERE target_type = '$target' GROUP BY target_id) r ON r.target_id = x.id
+        SET x.rating_score = COALESCE(ROUND(r.a, 2), 0), x.rating_count = COALESCE(r.c, 0)" . ($ids === null ? '' : ' WHERE x.id IN (' . implode(',', array_map('intval', $ids)) . ')'));
+}
+
 /** بازه زمانی رویداد برای بررسی تداخل (اگر پایان ندارد ۱۲ ساعت فرض می‌شود) */
 function event_window(?string $start, ?string $end): ?array
 {
@@ -155,11 +190,11 @@ function event_window(?string $start, ?string $end): ?array
 /** تداخل مکان و نیرو با سایر رویدادها */
 function event_conflicts(int $eventId): array
 {
-    $ev = q_one('SELECT id, venue_id, start_date, end_date FROM events WHERE id = ?', [$eventId]);
-    if (!$ev || !($w = event_window($ev['start_date'], $ev['end_date']))) return ['venue' => [], 'staff' => [], 'busy' => []];
+    $ev = q_one('SELECT id, status, venue_id, start_date, end_date FROM events WHERE id = ?', [$eventId]);
+    if (!$ev || $ev['status'] === 'cancelled' || !($w = event_window($ev['start_date'], $ev['end_date']))) return ['venue' => [], 'staff' => [], 'busy' => []];
     $from = date('Y-m-d H:i:s', $w[0] - 12 * 3600); $to = date('Y-m-d H:i:s', $w[1]);
     $others = q_all("SELECT e.id, e.title, e.venue_id, e.start_date, e.end_date, v.name AS venue_name FROM events e LEFT JOIN venues v ON v.id = e.venue_id
-        WHERE e.id <> ? AND e.is_template = 0 AND e.status <> 'completed' AND e.archived_at IS NULL AND e.start_date IS NOT NULL AND e.start_date < ? AND COALESCE(e.end_date, DATE_ADD(e.start_date, INTERVAL 12 HOUR)) > ?", [$eventId, $to, $from]);
+        WHERE e.id <> ? AND e.is_template = 0 AND e.status NOT IN " . CLOSED_STATUS_SQL . " AND e.archived_at IS NULL AND e.start_date IS NOT NULL AND e.start_date < ? AND COALESCE(e.end_date, DATE_ADD(e.start_date, INTERVAL 12 HOUR)) > ?", [$eventId, $to, $from]);
     $venue = []; $overIds = [];
     foreach ($others as $o) {
         $ow = event_window($o['start_date'], $o['end_date']);

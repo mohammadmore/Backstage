@@ -125,6 +125,7 @@ export function PortalPanel({ ev, fin, reload }) {
                     {ev.approval_outdated && <p className="mt-1">کارفرما می‌تواند نسخه جدید را از همین لینک پورتال دوباره تایید کند.</p>}
                 </div>
             )}
+            {fin.tbd > 0 && ev.status !== 'cancelled' && <p className="text-sm mb-3 glass-soft border border-amber-300 dark:border-amber-700 rounded-xl p-3 text-amber-800 dark:text-amber-300">{toPersianNum(fin.tbd)} ردیف فاکتور هنوز قیمت ندارد. تا تکمیل قیمت‌ها، کارفرما نمی‌تواند پیش‌فاکتور را تایید کند.</p>}
             {link ? (
                 <>
                     <input readOnly value={link} onFocus={e => e.target.select()} aria-label="لینک پورتال" className="w-full glass-field border-2 p-2.5 rounded-xl text-xs mb-3" dir="ltr" />

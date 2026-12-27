@@ -14,7 +14,7 @@ export const setUnauthorizedHandler = (fn) => { unauthorizedHandler = fn; };
  * @param {string} action نام وب‌سرویس
  * @param {object|null} body بدنه درخواست POST (null => GET)
  * @param {object} params پارامترهای کوئری اضافه برای GET
- * @param {{silent?: boolean, onError?: (status: number) => void}} opts silent: خطا نمایش داده نشود؛ onError: کد وضعیت خطای سرور
+ * @param {{silent?: boolean, onError?: (status: number, message: string) => void}} opts silent: خطا نمایش داده نشود؛ onError: کد وضعیت خطای سرور (۰ یعنی پاسخی از سرور نرسید)
  * @returns {Promise<any|null>} در صورت خطا null برمی‌گرداند
  */
 export async function api(action, body = null, params = {}, opts = {}) {
@@ -33,17 +33,19 @@ export async function api(action, body = null, params = {}, opts = {}) {
     data = await res.json();
   } catch (err) {
     if (!opts.silent) toast('ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید.', 'error');
+    if (opts.onError) opts.onError(0, '');
     return null;
   } finally {
     if (body) busyEnd();
   }
   if (res.status === 401 && !LOGIN_ACTIONS.includes(action)) {
     if (unauthorizedHandler) unauthorizedHandler();
+    if (opts.onError) opts.onError(401, (data && data.error) || '');
     return null;
   }
   if (!res.ok || (data && data.error)) {
     if (!opts.silent) toast((data && data.error) || 'خطای ناشناخته', 'error');
-    if (opts.onError) opts.onError(res.status);
+    if (opts.onError) opts.onError(res.status, (data && data.error) || '');
     return null;
   }
   return data;
@@ -60,7 +62,8 @@ export async function apiUpload(action, fields, file, opts = {}) {
     res = await fetch(`api.php?action=${encodeURIComponent(action)}`, { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'EventMaster' }, body: fd });
     data = await res.json();
   } catch (e) {
-    if (!opts.silent) toast('ارسال فایل ناموفق بود.', 'error');
+    // وب‌سرور هاست ممکن است فایل بزرگ را پیش از رسیدن به برنامه رد کند و پاسخش JSON نباشد
+    if (!opts.silent) toast(res && res.status === 413 ? `حجم فایل «${file.name}» بیشتر از حد مجاز سرور است.` : 'ارسال فایل ناموفق بود. اتصال اینترنت و حجم فایل را بررسی کنید.', 'error');
     return null;
   } finally { busyEnd(); }
   if (res.status === 401) { if (unauthorizedHandler) unauthorizedHandler(); return null; }

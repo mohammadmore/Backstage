@@ -17,11 +17,13 @@ $ROUTES += [
 ];
 
 /** دسترسی به مهمانان: manage=true برای ویرایش لیست */
-function guest_event_access(array $user, int $eventId, bool $manage): array
+function guest_event_access(array $user, int $eventId, bool $manage, bool $readOnly = false): array
 {
     $ev = q_one('SELECT * FROM events WHERE id = ?', [$eventId]);
     if (!$ev) throw new ApiError('رویداد یافت نشد.', 404);
     if (can_event($user, $ev, 'tasks')) return $ev;
+    // حسابدار فهرست را فقط می‌بیند (تعداد مهمانان در فاکتور اثر دارد)؛ پذیرش و ویرایش ندارد
+    if ($readOnly && can_event($user, $ev, 'finance')) return $ev;
     if (!$manage && is_event_member((int)$user['id'], $eventId)) return $ev;
     throw new ApiError('شما به مهمانان این رویداد دسترسی ندارید.', 403);
 }
@@ -29,13 +31,15 @@ function guest_event_access(array $user, int $eventId, bool $manage): array
 function h_get_guests(array $in, array $user): array
 {
     $eventId = in_id($in, 'event_id', 'رویداد');
-    $ev = guest_event_access($user, $eventId, false);
+    $ev = guest_event_access($user, $eventId, false, true);
     $canManage = can_event($user, $ev, 'tasks');
+    $canCheckin = $canManage || is_event_member((int)$user['id'], $eventId);
     // همکاران پذیرش تلفن مهمانان را نمی‌بینند
-    $cols = 'id, full_name, organization, category, qr_token, checked_in_at, checked_in_by' . ($canManage ? ', phone' : '');
+    $cols = 'id, full_name, organization, category, checked_in_at, checked_in_by' . ($canCheckin ? ', qr_token' : '') . ($canManage ? ', phone' : '');
     return [
         'event' => ['id' => $eventId, 'title' => $ev['title'], 'start_date' => $ev['start_date']],
         'can_manage' => $canManage,
+        'can_checkin' => $canCheckin,
         'guests' => q_all("SELECT $cols FROM guests WHERE event_id = ? ORDER BY full_name", [$eventId]),
         'categories' => GUEST_CATEGORIES,
     ];
@@ -120,11 +124,12 @@ function h_guest_checkin(array $in, array $user): array
         q('UPDATE guests SET checked_in_at = NULL, checked_in_by = NULL WHERE id = ?', [$g['id']]);
         return ['success' => true, 'guest' => ['id' => (int)$g['id'], 'full_name' => $g['full_name'], 'category' => $g['category']], 'status' => 'undone'];
     }
-    $already = $g['checked_in_at'] !== null;
-    if (!$already) q('UPDATE guests SET checked_in_at = NOW(), checked_in_by = ? WHERE id = ?', [$user['full_name'], $g['id']]);
+    // شرط «هنوز پذیرش نشده» داخل خود UPDATE است؛ پس اگر دو ورودی هم‌زمان یک کارت را بخوانند فقط یکی پذیرش می‌کند
+    $ok = q('UPDATE guests SET checked_in_at = NOW(), checked_in_by = ? WHERE id = ? AND checked_in_at IS NULL', [$user['full_name'], $g['id']])->rowCount() === 1;
+    $g = q_one('SELECT * FROM guests WHERE id = ?', [$g['id']]) ?? $g;
     return [
         'success' => true,
-        'status' => $already ? 'already' : 'ok',
-        'guest' => ['id' => (int)$g['id'], 'full_name' => $g['full_name'], 'category' => $g['category'], 'organization' => $g['organization'], 'checked_in_at' => $already ? $g['checked_in_at'] : date('Y-m-d H:i:s'), 'checked_in_by' => $already ? $g['checked_in_by'] : $user['full_name']],
+        'status' => $ok ? 'ok' : 'already',
+        'guest' => ['id' => (int)$g['id'], 'full_name' => $g['full_name'], 'category' => $g['category'], 'organization' => $g['organization'], 'checked_in_at' => $g['checked_in_at'], 'checked_in_by' => $g['checked_in_by']],
     ];
 }

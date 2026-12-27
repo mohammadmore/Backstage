@@ -39,10 +39,10 @@ export default function SettingsPage({ user, onOpenSecurity }) {
     const set = (k, v) => { setS({ ...s, [k]: v }); setDirty(true); };
     const save = async () => {
         const payload = {};
-        ['twofa_mode', 'sms_provider', 'sms_sender', 'sms_signature', 'sms_api_key', 'reminder_hour', 'backup_auto', 'backup_keep', 'archive_after_days', 'company_name', 'system_name', 'system_logo', 'studio_logo',
+        ['twofa_mode', 'sms_provider', 'sms_sender', 'sms_signature', 'sms_api_key', 'reminder_hour', 'backup_auto', 'backup_files', 'backup_keep', 'archive_after_days', 'company_name', 'system_name', 'system_logo', 'studio_logo',
             ...Object.keys(s.sms_events).map(k => 'sms_on_' + k)].forEach(k => { if (s[k] !== undefined && s[k] !== null) payload[k] = typeof s[k] === 'boolean' ? s[k] : String(s[k]); });
         Object.keys(s.sms_events).forEach(k => { payload['sms_on_' + k] = s['sms_on_' + k] === true || s['sms_on_' + k] === '1'; });
-        payload.backup_auto = s.backup_auto === true || s.backup_auto === '1';
+        ['backup_auto', 'backup_files'].forEach(k => { payload[k] = s[k] === true || s[k] === '1'; });
         if (await api('save_settings', payload)) { toast('تنظیمات ذخیره شد.'); load(); loadBranding(); }
     };
     const testSms = async () => {
@@ -52,6 +52,16 @@ export default function SettingsPage({ user, onOpenSecurity }) {
         if (log) setLog((await api('sms_log')) || []);
     };
     const makeBackup = async () => { if (await api('backup_create', {})) { toast('نسخه پشتیبان ساخته شد.'); loadBackups(); } };
+    const restoreBackup = async (b) => {
+        const v = await formDialog({
+            title: 'بازیابی نسخه پشتیبان',
+            message: `همه اطلاعات سیستم به ${toJalaliDateTime(b.created_at)} برمی‌گردد و هرچه بعد از آن ثبت شده از سیستم برداشته می‌شود. پیش از بازیابی، از وضعیت فعلی یک پشتیبان ساخته می‌شود. در پایان همه کاربران، از جمله خودتان، باید دوباره وارد شوند (با رمز همان زمان).`,
+            fields: [{ name: 'password', label: 'رمز عبور فعلی شما', type: 'password', required: true }], confirmText: 'بازیابی کن', danger: true,
+        });
+        if (!v) return;
+        const r = await api('backup_restore', { name: b.name, password: v.password });
+        if (r) { toast('بازیابی انجام شد. دوباره وارد شوید.', 'success', 6000); setTimeout(() => location.reload(), 2500); }
+    };
     const delBackup = async (b) => { if (await confirmDialog({ title: 'حذف نسخه پشتیبان', message: `«${b.name}» حذف شود؟`, confirmText: 'حذف', danger: true }) && await api('backup_delete', { name: b.name })) loadBackups(); };
     const isOn = (v) => v === true || v === '1';
 
@@ -129,7 +139,7 @@ export default function SettingsPage({ user, onOpenSecurity }) {
                 {log && (
                     <ul className="mt-4 max-h-64 overflow-y-auto custom-scroll text-xs space-y-1">
                         {log.length === 0 && <li className="text-slate-500">پیامکی ثبت نشده است.</li>}
-                        {log.map(l => <li key={l.id} className="glass-soft border rounded-lg p-2 flex flex-wrap gap-2 justify-between"><span dir="ltr">{l.phone}</span><span className="flex-1 truncate text-slate-600 dark:text-slate-300">{l.message}</span><span className={l.status === 'sent' ? 'text-emerald-600' : l.status === 'failed' ? 'text-red-600' : 'text-amber-600'}>{{ sent: 'ارسال شد', failed: 'ناموفق', pending: 'در صف' }[l.status]}{l.error ? ` — ${l.error}` : ''}</span></li>)}
+                        {log.map(l => <li key={l.id} className="glass-soft border rounded-lg p-2 flex flex-wrap gap-2 justify-between"><span dir="ltr">{l.phone}</span><span className="flex-1 truncate text-slate-600 dark:text-slate-300">{l.message}</span><span className={l.status === 'sent' ? 'text-emerald-600' : l.status === 'failed' ? 'text-red-600' : 'text-amber-600'}>{{ sent: 'ارسال شد', failed: 'ناموفق', pending: 'در صف', sending: 'در حال ارسال' }[l.status]}{l.error ? ` — ${l.error}` : ''}</span></li>)}
                     </ul>
                 )}
             </Section>
@@ -144,9 +154,10 @@ export default function SettingsPage({ user, onOpenSecurity }) {
                 <p className="text-sm mt-3 text-slate-600 dark:text-slate-300">آخرین اجرا: {s.cron_last_run ? <bdi>{toJalaliDateTime(s.cron_last_run)}</bdi> : <b className="text-amber-700 dark:text-amber-400">هنوز اجرا نشده است</b>}</p>
             </Section>
 
-            <Section title="پشتیبان‌گیری دیتابیس" desc="خروجی کامل SQL (ساختار و همه داده‌ها). فایل‌های پیوست جداگانه در پوشه داده‌های برنامه نگهداری می‌شوند.">
+            <Section title="پشتیبان‌گیری و بازیابی" desc="هر نسخه شامل همه داده‌ها، پیوست‌ها و تصاویر است. نسخه‌ها روی همین هاست‌اند؛ هر چند وقت یک نسخه را دانلود و جای دیگری نگه دارید.">
                 <div className="flex flex-wrap items-center gap-4 mb-4">
                     <Toggle label="پشتیبان خودکار روزانه (با Cron)" checked={isOn(s.backup_auto)} onChange={v => set('backup_auto', v)} />
+                    <Toggle label="شامل فایل‌های پیوست و تصاویر (فضای بیشتری می‌گیرد)" checked={isOn(s.backup_files)} onChange={v => set('backup_files', v)} />
                     <label className="text-sm text-slate-700 dark:text-slate-300 flex items-center gap-2">تعداد نسخه نگه‌داشته‌شده
                         <select value={s.backup_keep} onChange={e => set('backup_keep', e.target.value)} className="glass-field border-2 p-1.5 rounded-lg">{[3, 7, 14, 30].map(n => <option key={n} value={String(n)}>{toPersianNum(n)}</option>)}</select>
                     </label>
@@ -156,11 +167,12 @@ export default function SettingsPage({ user, onOpenSecurity }) {
                     {backups.length === 0 && <li className="text-sm text-slate-500">هنوز نسخه پشتیبانی ساخته نشده است.</li>}
                     {backups.map(b => (
                         <li key={b.name} className="glass-soft border rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                            <span><bdi>{toJalaliDateTime(b.created_at)}</bdi> · {fileSize(b.size)}</span>
-                            <span className="flex gap-2"><a href={apiUrl('backup_download', { name: b.name })} className="glass border px-3 py-1.5 rounded-lg font-semibold inline-flex items-center gap-1"><Icons.Download /> دانلود</a><button type="button" onClick={() => delBackup(b)} className="p-2 text-red-500" aria-label="حذف نسخه پشتیبان"><Icons.Trash /></button></span>
+                            <span><bdi>{toJalaliDateTime(b.created_at)}</bdi> · {fileSize(b.size)}{!b.has_files && ' · فقط دیتابیس (قالب قدیمی)'}</span>
+                            <span className="flex gap-2"><a href={apiUrl('backup_download', { name: b.name })} className="glass border px-3 py-1.5 rounded-lg font-semibold inline-flex items-center gap-1"><Icons.Download /> دانلود</a><button type="button" onClick={() => restoreBackup(b)} className="glass border px-3 py-1.5 rounded-lg font-semibold">بازیابی</button><button type="button" onClick={() => delBackup(b)} className="p-2 text-red-500" aria-label="حذف نسخه پشتیبان"><Icons.Trash /></button></span>
                         </li>
                     ))}
                 </ul>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-3 leading-relaxed">برای بازیابی نسخه‌ای که قبلاً دانلود کرده‌اید، فایل را با همان نام در این پوشه هاست بگذارید تا در فهرست بالا دیده شود: <bdi dir="ltr" className="break-all">{s.backup_dir}</bdi></p>
             </Section>
         </div>
     );

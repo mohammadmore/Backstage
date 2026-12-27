@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 if (!defined('EVENT_APP')) { http_response_code(403); exit; }
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 /**
  * مهاجرت نسخه‌بندی‌شده دیتابیس.
@@ -23,7 +23,7 @@ function run_migrations(): void
     }
     try {
         $version = (int)(q_val("SELECT v FROM schema_meta WHERE k = 'version'") ?? 0);
-        $steps = [1 => 'migration_1', 2 => 'migration_2', 3 => 'migration_3', 4 => 'migration_4', 5 => 'migration_5', 6 => 'migration_6'];
+        $steps = [1 => 'migration_1', 2 => 'migration_2', 3 => 'migration_3', 4 => 'migration_4', 5 => 'migration_5', 6 => 'migration_6', 7 => 'migration_7'];
         foreach ($steps as $v => $fn) {
             if ($version < $v) {
                 $fn($pdo);
@@ -229,4 +229,23 @@ function migration_6(PDO $pdo): void
     foreach ($pdo->query('SELECT * FROM events WHERE client_approved_at IS NOT NULL AND client_approved_hash IS NULL')->fetchAll() as $ev) {
         q('UPDATE events SET client_approved_hash = ? WHERE id = ?', [invoice_hash((int)$ev['id'], $ev), $ev['id']]);
     }
+}
+
+/** نسخه ۷: حذف امتیاز ساختگی، قفل ارسال پیامک، و کلید یادآوری‌ها همراه با زمان رویداد/موعد */
+function migration_7(PDO $pdo): void
+{
+    // پیش‌فرض قبلی «۵ از ۱ رای» بود و هر همکار و مکان جدید بدون هیچ رأیی امتیاز می‌گرفت
+    foreach (['users', 'venues'] as $t) {
+        try_exec($pdo, "ALTER TABLE `$t` ALTER COLUMN `rating_score` SET DEFAULT 0, ALTER COLUMN `rating_count` SET DEFAULT 0");
+    }
+    refresh_ratings('staff');
+    refresh_ratings('venue');
+
+    try_exec($pdo, 'ALTER TABLE `sms_queue` ADD COLUMN `locked_at` datetime DEFAULT NULL');
+
+    // کلیدهای قبلی به شکل جدید تبدیل می‌شوند تا یادآوری‌ها و اعلان‌هایی که فرستاده شده‌اند، پس از به‌روزرسانی تکرار نشوند
+    $pdo->exec("UPDATE IGNORE reminders_sent r JOIN event_tasks t ON t.id = CAST(r.ref AS UNSIGNED) SET r.ref = CONCAT(t.id, ':', DATE_FORMAT(t.due_at, '%Y%m%d%H%i'))
+        WHERE r.kind = 'overdue' AND r.ref REGEXP '^[0-9]+$' AND t.due_at IS NOT NULL");
+    $pdo->exec("UPDATE IGNORE reminders_sent r JOIN events e ON e.id = CAST(SUBSTRING_INDEX(r.ref, ':', 1) AS UNSIGNED) SET r.ref = CONCAT(r.ref, ':', DATE_FORMAT(e.start_date, '%Y%m%d%H%i'))
+        WHERE r.kind = 'dayb' AND r.ref REGEXP '^[0-9]+:[0-9]+$' AND e.start_date IS NOT NULL");
 }
