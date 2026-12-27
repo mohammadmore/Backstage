@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useBranding } from '../lib/branding';
 import { api } from '../lib/api';
 import { toast } from '../lib/ui';
+import VenueAddress from '../components/VenueAddress';
 import { toPersianNum, toJalaliDateTime, toJalaliDate, formatMoney } from '../lib/utils';
 import { Icons } from '../components/Icons';
 
@@ -55,7 +56,7 @@ export default function PortalPage({ token }) {
                 <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 text-sm">
                     <div><dt className="text-slate-500 dark:text-slate-400 text-xs">شروع</dt><dd className="font-semibold text-slate-800 dark:text-white">{toJalaliDateTime(ev.start_date)}</dd></div>
                     <div><dt className="text-slate-500 dark:text-slate-400 text-xs">پایان</dt><dd className="font-semibold text-slate-800 dark:text-white">{toJalaliDateTime(ev.end_date)}</dd></div>
-                    <div><dt className="text-slate-500 dark:text-slate-400 text-xs">محل برگزاری</dt><dd className="font-semibold text-slate-800 dark:text-white">{toPersianNum(ev.venue_name) || '---'}</dd></div>
+                    <div><dt className="text-slate-500 dark:text-slate-400 text-xs">محل برگزاری</dt><dd className="font-semibold text-slate-800 dark:text-white">{toPersianNum(ev.venue_name) || '---'}<VenueAddress ev={ev} className="font-normal mt-1 text-slate-600 dark:text-slate-300" /></dd></div>
                     <div><dt className="text-slate-500 dark:text-slate-400 text-xs">تعداد مهمانان</dt><dd className="font-semibold text-slate-800 dark:text-white">{toPersianNum(ev.guest_count)}</dd></div>
                 </dl>
             </header>
@@ -81,7 +82,7 @@ export default function PortalPage({ token }) {
                 </div>
                 {d.payments.length > 0 && (
                     <div className="mt-4"><h3 className="font-semibold text-sm text-slate-700 dark:text-slate-300 mb-2">پرداخت‌های ثبت‌شده</h3>
-                        <ul className="text-sm space-y-1">{d.payments.map((p, i) => <li key={i} className="flex justify-between glass-soft border rounded-lg px-3 py-2"><span>{toJalaliDate(p.paid_at)} {p.method && `— ${p.method}`}</span><span dir="ltr">{formatMoney(p.amount)}</span></li>)}</ul>
+                        <ul className="text-sm space-y-1">{d.payments.map((p, i) => <li key={i} className="flex justify-between glass-soft border rounded-lg px-3 py-2"><span>{toJalaliDate(p.paid_at)} {p.amount < 0 && <b className="text-amber-700 dark:text-amber-400">بازپرداخت </b>}{p.method && `— ${p.method}`}</span><span dir="ltr">{formatMoney(p.amount)}</span></li>)}</ul>
                     </div>
                 )}
             </section>

@@ -92,7 +92,7 @@ function Dialog({ d }) {
 
   return (
     <div className={`fixed inset-0 z-[400] glass-overlay flex items-end sm:items-center justify-center sm:p-4 ${d.leaving ? 'fx-out' : 'fx-dialog-in'}`} onMouseDown={(e) => { if (e.target === e.currentTarget) cancel(); }}>
-      <form onSubmit={submit} role={d.leaving ? undefined : 'dialog'} aria-modal={d.leaving ? undefined : 'true'} aria-hidden={d.leaving || undefined} aria-labelledby={`dlg-${d.id}`} className="glass-strong w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 sm:p-7">
+      <form onSubmit={submit} role={d.leaving ? undefined : 'dialog'} aria-modal={d.leaving ? undefined : 'true'} aria-hidden={d.leaving || undefined} aria-labelledby={`dlg-${d.id}`} className="glass-strong w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 max-h-full overflow-y-auto overscroll-contain custom-scroll">
         <h3 id={`dlg-${d.id}`} className="text-lg font-bold text-slate-800 dark:text-white mb-2">{d.title}</h3>
         {d.message && <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line mb-4">{d.message}</p>}
         {d.kind === 'form' && (

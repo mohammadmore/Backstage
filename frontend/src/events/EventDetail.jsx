@@ -7,7 +7,8 @@ import { toPersianNum, toJalaliDate, toJalaliDateTime, parseDate, isOn, safeJson
 import { toast, confirmDialog, formDialog } from '../lib/ui';
 import { Icons } from '../components/Icons';
 import { EventTimer } from '../components/EventTimer';
-import JalaliDatePicker from '../components/JalaliDatePicker';
+import VenueAddress from '../components/VenueAddress';
+import JalaliDatePicker, { hasPartialDate } from '../components/JalaliDatePicker';
 import { NumInput, CommitNumInput } from '../components/NumInput';
 import { isOverdue, dueLabel, ROLE_LABELS } from '../lib/utils';
 import GuestsTab from './GuestsTab';
@@ -22,6 +23,9 @@ export const DETAIL_TABS = [
     { id: 'files', label: 'فایل‌ها و یادداشت‌ها' },
     { id: 'logs', label: 'گزارشات زنده' },
 ];
+
+// قالب مهمان، متصدی و پرداخت ندارد
+const TPL_TABS = ['operations', 'finance', 'logs'];
 
 const card = 'glass rounded-3xl border';
 const iconBtn = 'p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-white/60 dark:hover:bg-white/10';
@@ -85,7 +89,7 @@ function InvoicePrint({ ev, services, totals }) {
 // =====================================
 // داشبورد اتاق فرمان رویداد
 // =====================================
-export default function EventDetail({ eventId, onBack, md, user, tab = 'operations', onTabChange }) {
+export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 'operations', onTabChange }) {
     const [data, setData] = useState(null);
     const [notFound, setNotFound] = useState(false);
     const [activePhase, setActivePhase] = useState('');
@@ -146,6 +150,8 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
     const taxAmount = ((subTotal - discount) * taxPercent) / 100;
     const total = subTotal - discount + taxAmount;
     const deposit = Number(data.fin?.paid) || 0;
+    const isTpl = isOn(ev.is_template);
+    const tab = isTpl && !TPL_TABS.includes(tabProp) ? 'operations' : tabProp;
     const access = data.access || { tasks: true, finance: true, admin: true };
     const busyMap = data.conflicts?.busy || {};
     const conflicts = data.conflicts || { venue: [], staff: [] };
@@ -191,7 +197,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
             fields: [
                 { name: 'title', label: 'عنوان وظیفه', required: true },
                 { name: 'timing', label: 'فاز', type: 'select', value: TIMINGS.includes(activePhase) ? activePhase : TIMINGS[0], options: timingOptions },
-                { name: 'due_at', label: 'موعد (خالی = پیش‌فرض فاز)', type: 'datetime' },
+                ...(isTpl ? [] : [{ name: 'due_at', label: 'موعد (خالی = پیش‌فرض فاز)', type: 'datetime' }]),
             ],
             confirmText: 'افزودن',
         });
@@ -204,7 +210,8 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                 { name: 'title', label: 'عنوان', value: t.title, required: true },
                 { name: 'role_tag', label: 'نقش', value: t.role_tag || '' },
                 { name: 'timing_tag', label: 'فاز', type: 'select', value: TIMINGS.includes(t.timing_tag) ? t.timing_tag : TIMINGS[0], options: timingOptions },
-                { name: 'due_at', label: 'موعد انجام', type: 'datetime', value: t.due_at ? t.due_at.slice(0, 16).replace(' ', 'T') : '' },
+                // قالب تاریخ ندارد؛ موعدها نسبت به شروعِ رویداد بعدی حساب می‌شوند
+                ...(isTpl ? [] : [{ name: 'due_at', label: 'موعد انجام', type: 'datetime', value: t.due_at ? t.due_at.slice(0, 16).replace(' ', 'T') : '' }]),
             ],
             confirmText: 'ذخیره',
         });
@@ -291,6 +298,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
         setEditModal(true);
     };
     const saveEditEvent = async () => {
+        if (hasPartialDate()) return toast('تاریخ انتخاب‌شده کامل نیست. آن را کامل کنید یا هر سه بخش را خالی بگذارید.', 'warning');
         const s = parseDate(editForm.start_date), e = parseDate(editForm.end_date);
         if (s && e && e < s) return toast('تاریخ پایان رویداد نمی‌تواند قبل از تاریخ شروع باشد.', 'warning');
         const body = { ...editForm, title: editForm.title.trim(), org_id: editForm.org_id || null, venue_id: editForm.venue_id || null, manager_id: editForm.manager_id || null };
@@ -309,7 +317,12 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
     return (
         <div className="fade-in max-w-[90rem] mx-auto pb-24">
             {/* تایمر چسبان زیر هدر */}
-            <div className="sticky top-[72px] sm:top-[76px] z-30 -mx-4 md:-mx-8 mb-5"><EventTimer start={ev.start_date} end={ev.end_date} /></div>
+            {!isTpl && <div className="sticky top-[72px] sm:top-[76px] z-30 -mx-4 md:-mx-8 mb-5"><EventTimer start={ev.start_date} end={ev.end_date} /></div>}
+            {isTpl && (
+                <div className="glass-soft border rounded-2xl px-4 py-3 my-5 text-sm text-slate-700 dark:text-slate-200">
+                    📋 این یک قالب است. خدمات، قیمت‌ها و وظایفی که اینجا ویرایش می‌کنید در رویدادهایی که از این به بعد از آن ساخته شوند می‌آید و رویدادهای قبلی را تغییر نمی‌دهد.{!access.tasks && ' فقط سازنده قالب یا مدیر کل می‌تواند آن را ویرایش کند.'}
+                </div>
+            )}
             {ev.archived_at && (
                 <div className="glass-soft border rounded-2xl px-4 py-3 mb-5 text-sm text-slate-700 dark:text-slate-200">
                     🗄 این رویداد در <bdi>{toJalaliDateTime(ev.archived_at)}</bdi>{ev.archived_by ? ` توسط ${ev.archived_by}` : ''} بایگانی شده و در داشبورد جاری و داشبورد همکاران نمایش داده نمی‌شود.
@@ -320,8 +333,8 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                 <div>
                     <button type="button" onClick={onBack} className="glass mb-3 text-sm font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-2 hover:text-indigo-600 px-3.5 py-2 rounded-xl border"><Icons.ArrowRight /> بازگشت به لیست</button>
                     <div className="flex items-center gap-2 mb-2 flex-wrap">
-                        <span className="bg-grad text-white px-2.5 py-0.5 rounded-lg text-xs font-semibold tracking-wider">پرونده {toPersianNum(eventId)}</span>
-                        <span className={`px-2.5 py-0.5 rounded-lg text-xs font-semibold border ${st.badge}`}>{st.label}</span>
+                        <span className="bg-grad text-white px-2.5 py-0.5 rounded-lg text-xs font-semibold tracking-wider">{isTpl ? 'قالب' : 'پرونده'} {toPersianNum(eventId)}</span>
+                        {!isTpl && <span className={`px-2.5 py-0.5 rounded-lg text-xs font-semibold border ${st.badge}`}>{st.label}</span>}
                         {ev.archived_at && <span className="glass-soft border px-2.5 py-0.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300">🗄 بایگانی‌شده</span>}
                         {delegations.length > 0 && <button type="button" onClick={() => onTabChange('team')} className="bg-red-500 text-white px-2.5 py-0.5 rounded-lg text-xs font-semibold">{toPersianNum(delegations.length)} درخواست واگذاری</button>}
                     </div>
@@ -331,15 +344,15 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                         : <span className="text-emerald-700 dark:text-emerald-400 font-semibold mr-2">· ✓ تایید کارفرما</span>)}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                    {access.tasks && <button type="button" onClick={() => duplicateEvent(ev, false)} className="glass border px-3.5 py-2.5 rounded-xl font-semibold text-sm">کپی رویداد</button>}
-                    {access.tasks && <button type="button" onClick={() => duplicateEvent(ev, true)} className="glass border px-3.5 py-2.5 rounded-xl font-semibold text-sm">ذخیره به‌عنوان قالب</button>}
+                    {access.tasks && !isTpl && <button type="button" onClick={() => duplicateEvent(ev, false)} className="glass border px-3.5 py-2.5 rounded-xl font-semibold text-sm">کپی رویداد</button>}
+                    {access.tasks && !isTpl && <button type="button" onClick={() => duplicateEvent(ev, true)} className="glass border px-3.5 py-2.5 rounded-xl font-semibold text-sm">ذخیره به‌عنوان قالب</button>}
                     {access.tasks && <button type="button" onClick={openEditModal} className="glass border-2 text-slate-700 dark:text-slate-300 px-4 py-2.5 rounded-xl font-semibold hover:bg-white/60 dark:hover:bg-white/10 inline-flex items-center gap-2"><Icons.Edit /> ویرایش اطلاعات</button>}
-                    {access.tasks && <button type="button" onClick={toggleArchive} className="glass border px-3.5 py-2.5 rounded-xl font-semibold text-sm">{ev.archived_at ? '↩ خروج از بایگانی' : '🗄 بایگانی'}</button>}
-                    {user && user.is_admin && <button type="button" onClick={deleteEvent} className="glass border-2 border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 px-3.5 py-2.5 rounded-xl font-semibold text-sm hover:bg-red-50 dark:hover:bg-red-900/30 inline-flex items-center gap-1.5"><Icons.Trash /> حذف رویداد</button>}
-                    <label className="sr-only" htmlFor="ev-status">وضعیت رویداد</label>
+                    {access.tasks && !isTpl && <button type="button" onClick={toggleArchive} className="glass border px-3.5 py-2.5 rounded-xl font-semibold text-sm">{ev.archived_at ? '↩ خروج از بایگانی' : '🗄 بایگانی'}</button>}
+                    {user && user.is_admin && !isTpl && <button type="button" onClick={deleteEvent} className="glass border-2 border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 px-3.5 py-2.5 rounded-xl font-semibold text-sm hover:bg-red-50 dark:hover:bg-red-900/30 inline-flex items-center gap-1.5"><Icons.Trash /> حذف رویداد</button>}
+                    {!isTpl && <><label className="sr-only" htmlFor="ev-status">وضعیت رویداد</label>
                     <select id="ev-status" disabled={!access.tasks} value={ev.status} onChange={e => apiCall('update_event_status', { status: e.target.value }, 'وضعیت رویداد تغییر کرد.')} className="bg-grad text-white px-4 py-2.5 rounded-xl font-semibold cursor-pointer">
                         {Object.entries(EVENT_STATUS).map(([k, v]) => <option key={k} value={k}>وضعیت: {v.label}</option>)}
-                    </select>
+                    </select></>}
                 </div>
             </div>
 
@@ -363,6 +376,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                 <div className={`${card} p-4`}>
                     <div className="text-xs text-slate-500 dark:text-slate-400 mb-1 flex items-center gap-1.5"><Icons.Users /> مکان و ابعاد</div>
                     <div className="font-bold text-slate-800 dark:text-white truncate">{toPersianNum(ev.venue_name) || '---'}</div>
+                    <VenueAddress ev={ev} className="mt-1 text-slate-500 dark:text-slate-400" />
                     <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">{toPersianNum(ev.guest_count)} مهمان</div>
                 </div>
                 <div className="bg-grad p-4 rounded-3xl text-white">
@@ -374,7 +388,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
             </div>
 
             <SlideGroup className="flex gap-1 mb-5 border-b-2 border-violet-200/60 dark:border-white/10 overflow-x-auto custom-scroll" indicatorClass="bg-grad rounded-t-xl" role="tablist">
-                {DETAIL_TABS.map(t => (
+                {DETAIL_TABS.filter(t => !isTpl || TPL_TABS.includes(t.id)).map(t => (
                     <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => onTabChange(t.id)} className={`px-5 py-2.5 rounded-t-xl font-semibold whitespace-nowrap transition-colors duration-300 ${tab === t.id ? 'text-white' : 'text-slate-600 dark:text-slate-400 hover:bg-white/60 dark:hover:bg-white/10'}`}>{t.label}{t.id === 'team' && delegations.length > 0 ? ` (${toPersianNum(delegations.length)})` : ''}{t.id === 'guests' && Number(data.guest_stats?.total) > 0 ? ` (${toPersianNum(data.guest_stats.checked_in || 0)}/${toPersianNum(data.guest_stats.total)})` : ''}</button>
                 ))}
             </SlideGroup>
@@ -387,7 +401,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                             const done = list.filter(t => isOn(t.is_done)).length;
                             return (
                                 <button key={col} type="button" aria-pressed={activePhase === col} onClick={() => setActivePhase(col)} className={`flex-1 min-w-[120px] py-2.5 px-3 rounded-xl text-sm font-semibold transition-colors duration-300 border ${activePhase === col ? 'text-white border-transparent' : 'glass-soft text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/10 border'}`}>
-                                    {col}{col === currentPhase && <span className="mr-1 text-[10px] bg-red-500 text-white px-1.5 py-0.5 rounded">الان</span>}
+                                    {col}{!isTpl && col === currentPhase && <span className="mr-1 text-[10px] bg-red-500 text-white px-1.5 py-0.5 rounded">الان</span>}
                                     <span className="block text-xs opacity-75 font-normal mt-0.5">{toPersianNum(done)}/{toPersianNum(list.length)} انجام شده</span>
                                 </button>
                             );
@@ -409,7 +423,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                                 return (
                                     <li key={t.id} className={`p-4 rounded-2xl border-2 flex flex-col md:flex-row justify-between md:items-center gap-3 ${locked ? 'glass-soft gray-chain-locked' : hasIssue ? 'bg-red-50 dark:bg-red-900/20 border-red-300' : done ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-900' : 'glass hover:border-indigo-300'}`}>
                                         <div className="flex items-start gap-3 min-w-0">
-                                            <button type="button" disabled={locked || busy} aria-pressed={done} aria-label={done ? `برگرداندن «${t.title}» به انجام‌نشده` : `علامت انجام‌شده برای «${t.title}»`} title={locked ? 'قفل: پیش‌نیاز انجام نشده' : ''} onClick={() => toggleDone(t)} className={`w-11 h-11 shrink-0 rounded-xl border-2 flex items-center justify-center transition-colors disabled:cursor-not-allowed ${done ? 'bg-green-500 border-green-500 text-white' : locked ? 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-white/10 text-slate-500' : 'glass text-slate-300 dark:text-slate-500 hover:border-green-500 hover:text-green-500'}`}>{locked ? <Icons.Lock /> : <Icons.Check />}</button>
+                                            <button type="button" disabled={locked || busy || isTpl} aria-pressed={done} aria-label={done ? `برگرداندن «${t.title}» به انجام‌نشده` : `علامت انجام‌شده برای «${t.title}»`} title={locked ? 'قفل: پیش‌نیاز انجام نشده' : ''} onClick={() => toggleDone(t)} className={`w-11 h-11 shrink-0 rounded-xl border-2 flex items-center justify-center transition-colors disabled:cursor-not-allowed ${done ? 'bg-green-500 border-green-500 text-white' : locked ? 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-white/10 text-slate-500' : 'glass text-slate-300 dark:text-slate-500 hover:border-green-500 hover:text-green-500'}`}>{locked ? <Icons.Lock /> : <Icons.Check />}</button>
                                             <div className="min-w-0">
                                                 <div className={`font-semibold leading-relaxed ${done ? 'line-through text-slate-500' : 'text-slate-800 dark:text-slate-100'}`}>{toPersianNum(t.title)}</div>
                                                 <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
@@ -417,7 +431,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                                                     {locked && <span className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/40 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800 inline-flex items-center gap-1"><Icons.Lock /> منتظر: {toPersianNum(t.dep_title)}</span>}
                                                     {hasIssue && <span className="text-xs text-red-700 bg-red-100 px-2 py-0.5 rounded-md border border-red-200">مانع: {toPersianNum(t.issue_note)}</span>}
                                                     {t.due_at && !done && <span className={`text-xs px-2 py-0.5 rounded-md border inline-flex items-center gap-1 ${isOverdue(t) ? 'text-red-700 bg-red-50 border-red-300 dark:bg-red-900/30 dark:text-red-300 font-semibold' : 'text-slate-600 dark:text-slate-300 glass-soft'}`} title={toJalaliDateTime(t.due_at)}><Icons.Clock /> {isOverdue(t) ? 'عقب‌افتاده: ' : 'موعد: '}{dueLabel(t.due_at)}</span>}
-                                                    <button type="button" onClick={() => setExtrasTask(t)} className="text-xs px-2 py-0.5 rounded-md border glass-soft text-slate-600 dark:text-slate-300 hover:border-violet-400" aria-label={`فایل‌ها و یادداشت‌های «${t.title}»`}>📎 {toPersianNum(Number(t.attach_count) || 0)} · 💬 {toPersianNum(Number(t.note_count) || 0)}</button>
+                                                    <button type="button" hidden={isTpl} onClick={() => setExtrasTask(t)} className="text-xs px-2 py-0.5 rounded-md border glass-soft text-slate-600 dark:text-slate-300 hover:border-violet-400" aria-label={`فایل‌ها و یادداشت‌های «${t.title}»`}>📎 {toPersianNum(Number(t.attach_count) || 0)} · 💬 {toPersianNum(Number(t.note_count) || 0)}</button>
                                                 </div>
                                             </div>
                                         </div>
@@ -425,13 +439,13 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                                             {/* تخصیص متصدی حتی برای تسک‌های قفل هم ممکن است */}
                                             <div className="flex relative flex-1 sm:w-52 sm:flex-none">
                                                 {t.assignee_avatar && <img src={t.assignee_avatar} alt="" className="w-8 h-8 rounded-full border-2 border-white dark:border-white/10 absolute right-1.5 top-1.5 z-10 pointer-events-none object-cover bg-white" />}
-                                                <select aria-label={`متصدی «${t.title}»`} disabled={busy || !access.tasks} value={t.assignee_id || ''} onChange={e => apiCall('update_task', { task_id: t.id, assignee_id: e.target.value ? Number(e.target.value) : null })} className={`border-2 p-2.5 rounded-xl font-semibold w-full appearance-none cursor-pointer text-sm ${t.assignee_avatar ? 'pr-11' : ''} ${!t.assignee_id ? 'bg-amber-50 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200' : 'glass dark:text-white'}`}>
+                                                <select hidden={isTpl} aria-label={`متصدی «${t.title}»`} disabled={busy || !access.tasks} value={t.assignee_id || ''} onChange={e => apiCall('update_task', { task_id: t.id, assignee_id: e.target.value ? Number(e.target.value) : null })} className={`border-2 p-2.5 rounded-xl font-semibold w-full appearance-none cursor-pointer text-sm ${t.assignee_avatar ? 'pr-11' : ''} ${!t.assignee_id ? 'bg-amber-50 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200' : 'glass dark:text-white'}`}>
                                                     <option value="">(بدون متصدی)</option>
                                                     {staffOptions(t.assignee_id)}
                                                 </select>
                                             </div>
                                             {access.tasks && <>
-                                            <button type="button" disabled={busy} onClick={() => reportIssue(t)} className={`px-3 py-2.5 rounded-xl font-semibold text-sm border whitespace-nowrap ${hasIssue ? 'bg-green-50 text-green-700 border-green-200 hover:bg-green-100' : 'glass text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30'}`}>{hasIssue ? 'رفع مانع' : 'گزارش مانع'}</button>
+                                            <button type="button" hidden={isTpl} disabled={busy} onClick={() => reportIssue(t)} className={`px-3 py-2.5 rounded-xl font-semibold text-sm border whitespace-nowrap ${hasIssue ? 'bg-green-50 text-green-700 border-green-200 hover:bg-green-100' : 'glass text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30'}`}>{hasIssue ? 'رفع مانع' : 'گزارش مانع'}</button>
                                             <button type="button" onClick={() => editTask(t)} className={iconBtn} aria-label={`ویرایش «${t.title}»`} title="ویرایش"><Icons.Edit /></button>
                                             <button type="button" onClick={() => deleteTask(t)} className={`${iconBtn} text-red-500 hover:text-red-700`} aria-label={`حذف «${t.title}»`} title="حذف"><Icons.Trash /></button>
                                             </>}
@@ -540,7 +554,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                 </div>
             )}
 
-            {tab === 'finance' && (
+            {tab === 'finance' && !isTpl && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mt-5">
                     <PaymentsPanel eventId={eventId} payments={data.payments || []} fin={data.fin} canEdit={access.finance} reload={loadData} />
                     <FeesPanel eventId={eventId} fees={data.fees || []} tasks={tasks} staff={staff} fin={data.fin} canEdit={access.finance} reload={loadData} />
@@ -679,7 +693,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                                     </select>
                                 </label>
                             )}
-                            {access.admin && (
+                            {access.admin && !isTpl && (
                                 <label className="block">
                                     <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5 block">مدیر پروژه</span>
                                     <select value={editForm.manager_id} onChange={e => setEditForm({ ...editForm, manager_id: e.target.value })} className="glass-field w-full border-2 p-3 rounded-xl font-semibold">
@@ -701,14 +715,14 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                                     {(md?.venues || []).map(v => <option key={v.id} value={v.id}>{toPersianNum(v.name)}</option>)}
                                 </select>
                             </label>
-                            <div>
+                            {!isTpl && <><div>
                                 <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5 block">تاریخ شروع رویداد</span>
                                 <JalaliDatePicker value={editForm.start_date} onChange={val => setEditForm(f => ({ ...f, start_date: val }))} />
                             </div>
                             <div>
                                 <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5 block">تاریخ پایان رویداد</span>
                                 <JalaliDatePicker value={editForm.end_date} onChange={val => setEditForm(f => ({ ...f, end_date: val }))} />
-                            </div>
+                            </div></>}
                         </div>
                         <div className="flex gap-3 mt-7">
                             <button type="button" onClick={() => setEditModal(false)} className="glass-soft flex-1 py-3 text-slate-700 dark:text-slate-300 font-semibold rounded-xl hover:bg-white/60">انصراف</button>

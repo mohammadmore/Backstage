@@ -3,9 +3,13 @@ import { toPersianNum, g2j, j2g, jalaliMonthLength, JALALI_MONTHS, parseDate, to
 
 const selCls = 'glass-soft border p-2 rounded-lg dark:text-white outline-none font-bold text-sm text-center cursor-pointer';
 
+/** آیا در صفحه تاریخ نیمه‌کاره‌ای هست؟ (برای فرم‌هایی که با دکمه معمولی ذخیره می‌شوند) */
+export const hasPartialDate = () => !!document.querySelector('[data-partial-date]');
+
 /**
  * انتخابگر تاریخ و ساعت شمسی.
  * - تا زمانی که سال/ماه/روز کامل انتخاب نشده، مقداری ارسال نمی‌شود (قبلاً تاریخ پیش‌فرض ۱۴۰۳ نمایش داده می‌شد ولی ذخیره نمی‌شد)
+ * - اگر سال، ماه یا روز پاک شود، تاریخ قبلی هم پاک می‌شود و تا تکمیل یا پاک کردن بقیه، هشدار «ناقص» دیده می‌شود
  * - تعداد روزهای هر ماه (و اسفند کبیسه) درست محاسبه می‌شود
  */
 export default function JalaliDatePicker({ value, onChange, dateOnly = false, clearable = false }) {
@@ -37,22 +41,23 @@ export default function JalaliDatePicker({ value, onChange, dateOnly = false, cl
     if (next.y && next.m && next.d) {
       const [gy, gm, gd] = j2g(next.y, next.m, next.d);
       onChange(toInputDateTime(new Date(gy, gm - 1, gd, next.h || 0, next.mn || 0)));
-    }
+    } else if (value) onChange('');
   };
+  const partial = !!(parts.y || parts.m || parts.d) && !(parts.y && parts.m && parts.d);
 
   const dayCount = parts.y && parts.m ? jalaliMonthLength(parts.y, parts.m) : 31;
 
   return (
-    <div className="glass flex flex-wrap gap-2 p-2.5 rounded-xl border" dir="ltr">
-      <select aria-label="سال" value={parts.y} onChange={(e) => update('y', e.target.value)} className={`flex-1 min-w-[70px] ${selCls}`}>
+    <div className={`glass flex flex-wrap gap-2 p-2.5 rounded-xl border ${partial ? '!border-amber-500' : ''}`} dir="ltr" data-partial-date={partial || undefined}>
+      <select aria-label="سال" required={partial} value={parts.y} onChange={(e) => update('y', e.target.value)} className={`flex-1 min-w-[70px] ${selCls}`}>
         <option value="">سال</option>
         {years.map((y) => <option key={y} value={y}>{toPersianNum(y)}</option>)}
       </select>
-      <select aria-label="ماه" value={parts.m} onChange={(e) => update('m', e.target.value)} className={`flex-1 min-w-[90px] ${selCls}`} dir="rtl">
+      <select aria-label="ماه" required={partial} value={parts.m} onChange={(e) => update('m', e.target.value)} className={`flex-1 min-w-[90px] ${selCls}`} dir="rtl">
         <option value="">ماه</option>
         {JALALI_MONTHS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
       </select>
-      <select aria-label="روز" value={parts.d} onChange={(e) => update('d', e.target.value)} className={`flex-1 min-w-[60px] ${selCls}`}>
+      <select aria-label="روز" required={partial} value={parts.d} onChange={(e) => update('d', e.target.value)} className={`flex-1 min-w-[60px] ${selCls}`}>
         <option value="">روز</option>
         {[...Array(dayCount)].map((_, i) => <option key={i} value={i + 1}>{toPersianNum(i + 1)}</option>)}
       </select>
@@ -66,7 +71,8 @@ export default function JalaliDatePicker({ value, onChange, dateOnly = false, cl
         {[...Array(60)].map((_, i) => <option key={i} value={i}>{toPersianNum(String(i).padStart(2, '0'))}</option>)}
       </select>
       </>}
-      {clearable && value && <button type="button" onClick={() => { setParts({ y: '', m: '', d: '', h: 0, mn: 0 }); onChange(''); }} className="px-2 text-xs font-semibold text-red-600" aria-label="پاک کردن تاریخ">✕</button>}
+      {clearable && (value || partial) && <button type="button" onClick={() => { setParts({ y: '', m: '', d: '', h: 0, mn: 0 }); onChange(''); }} className="px-2 text-xs font-semibold text-red-600" aria-label="پاک کردن تاریخ">✕</button>}
+      {partial && <p className="w-full text-xs font-semibold text-amber-700 dark:text-amber-400" dir="rtl" role="alert">تاریخ کامل نیست و ثبت نشده است. سال، ماه و روز را کامل کنید{'، یا هر سه را خالی کنید'}.</p>}
     </div>
   );
 }

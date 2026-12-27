@@ -39,7 +39,7 @@ function portal_event_or_fail($token): array
     $ip = client_ip();
     $fails = (int)q_val("SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND username = '#portal' AND created_at > (NOW() - INTERVAL 15 MINUTE)", [$ip]);
     if ($fails >= 20) throw new ApiError('تعداد درخواست‌های نامعتبر زیاد است. کمی بعد دوباره تلاش کنید.', 429);
-    $ev = preg_match('/^[a-f0-9]{64}$/', $token) ? q_one('SELECT e.*, o.name AS org_name, o.logo AS org_logo, v.name AS venue_name, v.address AS venue_address FROM events e LEFT JOIN organizations o ON o.id = e.org_id LEFT JOIN venues v ON v.id = e.venue_id WHERE e.portal_token = ? AND e.is_template = 0', [$token]) : null;
+    $ev = preg_match('/^[a-f0-9]{64}$/', $token) ? q_one('SELECT e.*, o.name AS org_name, o.logo AS org_logo, v.name AS venue_name, v.address AS venue_address, v.gps_link AS venue_gps FROM events e LEFT JOIN organizations o ON o.id = e.org_id LEFT JOIN venues v ON v.id = e.venue_id WHERE e.portal_token = ? AND e.is_template = 0', [$token]) : null;
     if (!$ev) {
         q("INSERT INTO login_attempts (ip, username) VALUES (?, '#portal')", [$ip]);
         throw new ApiError('این لینک معتبر نیست یا غیرفعال شده است.', 404);
@@ -62,7 +62,7 @@ function h_portal_view(array $in): array
         'event' => [
             'id' => $id, 'title' => $ev['title'], 'status' => $ev['status'], 'status_label' => EVENT_STATUSES[$ev['status']] ?? $ev['status'],
             'start_date' => $ev['start_date'], 'end_date' => $ev['end_date'], 'guest_count' => (int)$ev['guest_count'],
-            'org_name' => $ev['org_name'], 'org_logo' => $ev['org_logo'], 'venue_name' => $ev['venue_name'], 'venue_address' => $ev['venue_address'],
+            'org_name' => $ev['org_name'], 'org_logo' => $ev['org_logo'], 'venue_name' => $ev['venue_name'], 'venue_address' => $ev['venue_address'], 'venue_gps' => $ev['venue_gps'],
             'contact_name' => $ev['contact_name'], 'discount' => $ev['discount'], 'tax_percent' => $ev['tax_percent'],
             'client_approved_at' => $ev['client_approved_at'], 'client_approved_name' => $ev['client_approved_name'], 'client_note' => $ev['client_note'],
             'client_approved_total' => $ev['client_approved_total'], 'approval_outdated' => approval_outdated($id, $ev),
@@ -90,6 +90,7 @@ function h_portal_approve(array $in): array
     $total = $fin['total'];
     // مبلغ نهایی تا وقتی ردیف بدون قیمت مانده معلوم نیست؛ پس چیزی برای تایید وجود ندارد
     if ($fin['tbd'] > 0) throw new ApiError("قیمت {$fin['tbd']} ردیف هنوز نهایی نشده است. پس از تکمیل قیمت‌ها می‌توانید پیش‌فاکتور را تایید کنید.", 409);
+    if ($total > MAX_MONEY) throw new ApiError('مبلغ فاکتور بیش از حد بزرگ است. با مجری رویداد تماس بگیرید.', 409);
     $again = !empty($ev['client_approved_at']);
     if ($again && !approval_outdated($id, $ev)) throw new ApiError('این پیش‌فاکتور قبلاً تایید شده است.');
     // فقط همان نسخه‌ای تایید می‌شود که کارفرما روی صفحه دیده است

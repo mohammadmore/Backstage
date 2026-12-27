@@ -2,14 +2,16 @@ import { useState, useEffect } from 'react';
 
 // مسیریابی ساده مبتنی بر hash (روی هاست اشتراکی بدون تنظیمات سرور کار می‌کند)
 // مثال‌ها: #/events  #/events/12/finance  #/events/new  #/master/services  #/my
-const parse = () => {
-  const h = window.location.hash.replace(/^#\/?/, '');
+// آدرس دستکاری‌شده یا ناقص (مثل #/%) نباید برنامه را متوقف کند
+const decode = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+export const parse = (hash = window.location.hash) => {
+  const h = hash.replace(/^#\/?/, '');
   const [path, query = ''] = h.split('?');
-  return { parts: path.split('/').filter(Boolean).map(decodeURIComponent), query: new URLSearchParams(query) };
+  return { parts: path.split('/').filter(Boolean).map(decode), query: new URLSearchParams(query) };
 };
 
 export function useRoute() {
-  const [route, setRoute] = useState(parse);
+  const [route, setRoute] = useState(() => parse());
   useEffect(() => {
     const onChange = () => setRoute(parse());
     window.addEventListener('hashchange', onChange);

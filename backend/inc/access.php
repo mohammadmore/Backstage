@@ -133,28 +133,50 @@ function recompute_due_dates(int $eventId, ?string $oldStart, ?string $oldEnd): 
 // ---------------------------------------------------------------
 function event_finance(int $eventId, ?array $ev = null): array
 {
-    $ev = $ev ?? q_one('SELECT discount, tax_percent FROM events WHERE id = ?', [$eventId]);
-    $sub = (float)(q_val('SELECT COALESCE(SUM(frozen_price), 0) FROM event_services WHERE event_id = ?', [$eventId]) ?? 0);
-    $tbd = (int)q_val('SELECT COUNT(*) FROM event_services WHERE event_id = ? AND frozen_price IS NULL', [$eventId]);
-    // تخفیف هیچ‌وقت بیشتر از جمع ردیف‌ها اثر نمی‌کند (مثلاً وقتی بعد از ثبت تخفیف، ردیفی حذف شده باشد)
-    $discount = min((float)($ev['discount'] ?? 0), $sub);
-    $tax = (($sub - $discount) * (int)($ev['tax_percent'] ?? 0)) / 100;
-    $total = round($sub - $discount + $tax);
-    $paid = (float)(q_val('SELECT COALESCE(SUM(amount), 0) FROM payments WHERE event_id = ?', [$eventId]) ?? 0);
-    $fees = (float)(q_val('SELECT COALESCE(SUM(amount), 0) FROM event_staff_fees WHERE event_id = ?', [$eventId]) ?? 0);
-    return [
-        'subtotal' => $sub, 'discount' => $discount, 'tax' => round($tax), 'total' => $total,
-        'paid' => $paid, 'remaining' => $total - $paid, 'fees' => $fees, 'profit' => $total - $fees, 'tbd' => $tbd,
-        'pay_status' => $total <= 0 ? 'none' : ($paid >= $total ? ($paid > $total ? 'over' : 'settled') : ($paid > 0 ? 'partial' : 'unpaid')),
-    ];
+    $ev = $ev ?? q_one('SELECT discount, tax_percent FROM events WHERE id = ?', [$eventId]) ?? [];
+    return events_finance([['id' => $eventId] + $ev])[$eventId];
+}
+
+/**
+ * محاسبه مالی چند رویداد با تعداد ثابتی کوئری (فهرست رویدادها و گزارش‌ها)
+ * @param array $events ردیف‌های events با id، discount و tax_percent
+ * @return array<int, array> شناسه رویداد => ارقام
+ */
+function events_finance(array $events): array
+{
+    $sums = ['event_services' => [], 'payments' => [], 'event_staff_fees' => []];
+    foreach (array_chunk(array_map(fn($e) => (int)$e['id'], $events), 1000) as $ids) {
+        $in = implode(',', $ids);
+        foreach (q_all("SELECT event_id, COALESCE(SUM(frozen_price), 0) AS total, SUM(frozen_price IS NULL) AS tbd FROM event_services WHERE event_id IN ($in) GROUP BY event_id") as $r) $sums['event_services'][(int)$r['event_id']] = $r;
+        foreach (['payments', 'event_staff_fees'] as $t) {
+            foreach (q_all("SELECT event_id, COALESCE(SUM(amount), 0) AS total FROM `$t` WHERE event_id IN ($in) GROUP BY event_id") as $r) $sums[$t][(int)$r['event_id']] = $r;
+        }
+    }
+    $out = [];
+    foreach ($events as $ev) {
+        $id = (int)$ev['id'];
+        $sub = (float)($sums['event_services'][$id]['total'] ?? 0);
+        // تخفیف هیچ‌وقت بیشتر از جمع ردیف‌ها اثر نمی‌کند (مثلاً وقتی بعد از ثبت تخفیف، ردیفی حذف شده باشد)
+        $discount = min((float)($ev['discount'] ?? 0), $sub);
+        $tax = (($sub - $discount) * (int)($ev['tax_percent'] ?? 0)) / 100;
+        $total = round($sub - $discount + $tax);
+        $paid = (float)($sums['payments'][$id]['total'] ?? 0);
+        $fees = (float)($sums['event_staff_fees'][$id]['total'] ?? 0);
+        $out[$id] = [
+            'subtotal' => $sub, 'discount' => $discount, 'tax' => round($tax), 'total' => $total,
+            'paid' => $paid, 'remaining' => $total - $paid, 'fees' => $fees, 'profit' => $total - $fees, 'tbd' => (int)($sums['event_services'][$id]['tbd'] ?? 0),
+            'pay_status' => $total <= 0 ? 'none' : ($paid >= $total ? ($paid > $total ? 'over' : 'settled') : ($paid > 0 ? 'partial' : 'unpaid')),
+        ];
+    }
+    return $out;
 }
 
 /** اثر انگشت فاکتور: با هر تغییر در شرح، تعداد، قیمت، تخفیف یا مالیات عوض می‌شود */
-function invoice_hash(int $eventId, array $ev): string
+function invoice_hash(int $eventId, array $ev, ?array $services = null): string
 {
     $num = fn($v) => $v === null ? null : number_format((float)$v, 2, '.', '');
     $rows = []; $sub = 0.0;
-    foreach (q_all('SELECT service_name, qty, unit_price, frozen_price FROM event_services WHERE event_id = ? ORDER BY id', [$eventId]) as $r) {
+    foreach ($services ?? q_all('SELECT service_name, qty, unit_price, frozen_price FROM event_services WHERE event_id = ? ORDER BY id', [$eventId]) as $r) {
         $rows[] = [(string)$r['service_name'], (int)$r['qty'], $num($r['unit_price']), $num($r['frozen_price'])];
         $sub += (float)$r['frozen_price'];
     }
@@ -162,10 +184,10 @@ function invoice_hash(int $eventId, array $ev): string
 }
 
 /** آیا فاکتور پس از تایید کارفرما تغییر کرده است؟ */
-function approval_outdated(int $eventId, array $ev): bool
+function approval_outdated(int $eventId, array $ev, ?array $services = null): bool
 {
     $h = (string)($ev['client_approved_hash'] ?? '');
-    return !empty($ev['client_approved_at']) && $h !== '' && !hash_equals($h, invoice_hash($eventId, $ev));
+    return !empty($ev['client_approved_at']) && $h !== '' && !hash_equals($h, invoice_hash($eventId, $ev, $services));
 }
 
 /** میانگین امتیاز همکاران یا مکان‌ها از روی جدول ratings (ids خالی = همه) */

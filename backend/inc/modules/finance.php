@@ -8,6 +8,7 @@ if (!defined('EVENT_APP')) { http_response_code(403); exit; }
 // ===============================================================
 $ROUTES += [
     'add_payment'      => ['h_add_payment', 'office', 'POST'],
+    'edit_payment'     => ['h_edit_payment', 'office', 'POST'],
     'delete_payment'   => ['h_delete_payment', 'office', 'POST'],
     'set_staff_fee'    => ['h_set_staff_fee', 'office', 'POST'],
     'fill_default_fees'=> ['h_fill_default_fees', 'office', 'POST'],
@@ -32,18 +33,66 @@ function in_date(array $in, string $key, string $label): ?string
 }
 
 // ---------- پرداخت‌ها ----------
-function h_add_payment(array $in, array $user): array
+/** بازپرداخت با مبلغ منفی در همان جدول ذخیره می‌شود؛ پس جمع پرداخت‌ها همیشه خالص دریافتی است */
+function payment_fields(array $in): array
 {
-    $eventId = in_id($in, 'event_id', 'رویداد');
-    event_access($user, $eventId, 'finance');
     $amount = in_money($in, 'amount', 'مبلغ');
     if (!$amount || $amount <= 0) throw new ApiError('مبلغ پرداخت را وارد کنید.');
     $date = in_date($in, 'paid_at', 'تاریخ پرداخت') ?? date('Y-m-d');
     $method = in_str($in, 'method', 50, false, 'روش پرداخت');
     if ($method !== '' && !in_array($method, PAYMENT_METHODS, true)) $method = 'سایر';
     $note = in_str($in, 'note', 255, false, 'توضیح');
-    q('INSERT INTO payments (event_id, amount, paid_at, method, note, created_by) VALUES (?, ?, ?, ?, ?, ?)', [$eventId, $amount, $date, $method ?: null, $note ?: null, $user['full_name']]);
-    log_action($eventId, 'پرداخت ' . number_format($amount) . ' تومانی' . ($method ? " ($method)" : '') . ' ثبت شد.');
+    return [in_bool($in, 'is_refund') ? -$amount : $amount, $date, $method ?: null, $note ?: null];
+}
+
+/** «پرداخت ۱٬۰۰۰ تومانی» یا «بازپرداخت ۱٬۰۰۰ تومانی» */
+function payment_label(float $amount): string
+{
+    return ($amount < 0 ? 'بازپرداخت ' : 'پرداخت ') . number_format(abs($amount)) . ' تومانی';
+}
+
+/** جمع پرداخت‌ها پس از تغییر نباید منفی شود (بازپرداخت بیشتر از دریافتی)؛ رویداد قفل می‌شود تا دو ثبت هم‌زمان از آن رد نشوند */
+function assert_paid_after(int $eventId, float $delta): void
+{
+    q_one('SELECT id FROM events WHERE id = ? FOR UPDATE', [$eventId]);
+    $paid = (float)q_val('SELECT COALESCE(SUM(amount), 0) FROM payments WHERE event_id = ?', [$eventId]);
+    if ($delta < 0 && $paid + $delta < -0.001) throw new ApiError('جمع بازپرداخت‌ها از مبلغ دریافت‌شده (' . number_format($paid) . ' تومان) بیشتر می‌شود.');
+}
+
+function h_add_payment(array $in, array $user): array
+{
+    $eventId = in_id($in, 'event_id', 'رویداد');
+    event_access($user, $eventId, 'finance');
+    [$amount, $date, $method, $note] = payment_fields($in);
+    $pdo = db();
+    $pdo->beginTransaction();
+    assert_paid_after($eventId, $amount);
+    q('INSERT INTO payments (event_id, amount, paid_at, method, note, created_by) VALUES (?, ?, ?, ?, ?, ?)', [$eventId, $amount, $date, $method, $note, $user['full_name']]);
+    log_action($eventId, payment_label($amount) . ($method ? " ($method)" : '') . ' ثبت شد.');
+    $pdo->commit();
+    return ['success' => true, 'fin' => event_finance($eventId)];
+}
+
+function h_edit_payment(array $in, array $user): array
+{
+    $id = in_id($in, 'id', 'پرداخت');
+    $eventId = (int)q_val('SELECT event_id FROM payments WHERE id = ?', [$id]);
+    if (!$eventId) throw new ApiError('پرداخت یافت نشد.', 404);
+    event_access($user, $eventId, 'finance');
+    [$amount, $date, $method, $note] = payment_fields($in);
+    $pdo = db();
+    $pdo->beginTransaction();
+    $p = q_one('SELECT * FROM payments WHERE id = ? FOR UPDATE', [$id]);
+    if (!$p) throw new ApiError('پرداخت یافت نشد.', 404);
+    assert_paid_after($eventId, $amount - (float)$p['amount']);
+    q('UPDATE payments SET amount = ?, paid_at = ?, method = ?, note = ? WHERE id = ?', [$amount, $date, $method, $note, $id]);
+    $changes = [];
+    if (abs($amount - (float)$p['amount']) >= 0.01) $changes[] = 'مبلغ به ' . payment_label($amount);
+    if ($date !== $p['paid_at']) $changes[] = "تاریخ از {$p['paid_at']} به {$date}";
+    if ($method !== $p['method']) $changes[] = 'روش از «' . ($p['method'] ?: '—') . '» به «' . ($method ?: '—') . '»';
+    if ($note !== $p['note']) $changes[] = 'توضیح';
+    if ($changes) log_action($eventId, payment_label((float)$p['amount']) . " مورخ {$p['paid_at']} ویرایش شد: " . implode('، ', $changes) . '.');
+    $pdo->commit();
     return ['success' => true, 'fin' => event_finance($eventId)];
 }
 
@@ -52,8 +101,12 @@ function h_delete_payment(array $in, array $user): array
     $p = q_one('SELECT * FROM payments WHERE id = ?', [in_id($in, 'id', 'پرداخت')]);
     if (!$p) throw new ApiError('پرداخت یافت نشد.', 404);
     event_access($user, (int)$p['event_id'], 'finance');
+    $pdo = db();
+    $pdo->beginTransaction();
+    assert_paid_after((int)$p['event_id'], -(float)$p['amount']);
     q('DELETE FROM payments WHERE id = ?', [$p['id']]);
-    log_action((int)$p['event_id'], 'پرداخت ' . number_format((float)$p['amount']) . ' تومانی مورخ ' . $p['paid_at'] . ' حذف شد.');
+    log_action((int)$p['event_id'], payment_label((float)$p['amount']) . ' مورخ ' . $p['paid_at'] . ' حذف شد.');
+    $pdo->commit();
     return ['success' => true];
 }
 
@@ -160,8 +213,9 @@ function h_get_reports(array $in, array $user): array
     $committed = []; $active = [];
     $months = [];
     $receivables = [];
+    $finance = events_finance($events);
     foreach ($events as $e) {
-        $f = event_finance((int)$e['id'], $e);
+        $f = $finance[(int)$e['id']];
         $status[$e['status']] = ($status[$e['status']] ?? 0) + 1;
         if ($e['status'] !== 'cancelled') $active[] = (int)$e['id'];
         if (!in_array($e['status'], COMMITTED_STATUSES, true)) {

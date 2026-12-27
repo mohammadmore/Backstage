@@ -468,9 +468,10 @@ function save_master_item(string $type, array $in, ?int $id): array
             'full_name' => $fullName,
             'avatar' => $avatar,
             'is_shadow' => $isShadow ? 1 : 0,
-            'phone' => in_str($in, 'phone', 20, false, 'شماره موبایل'),
-            'phone2' => in_str($in, 'phone2', 20, false, 'شماره تماس ۲'),
-            'iban' => in_str($in, 'iban', 50, false, 'شماره شبا'),
+            // مقدار قدیمی که تغییری نکرده، جلوی ذخیره بقیه فرم را نمی‌گیرد
+            'phone' => in_unless_same($in, 'phone', $existing, fn() => in_phone($in, 'phone', 'شماره موبایل', true)),
+            'phone2' => in_unless_same($in, 'phone2', $existing, fn() => in_phone($in, 'phone2', 'شماره تماس ۲')),
+            'iban' => in_unless_same($in, 'iban', $existing, fn() => in_iban($in, 'iban', 'شماره شبا')),
             'skills' => jenc(in_str_list($in, 'skills')),
             'can_delegate' => in_bool($in, 'can_delegate') ? 1 : 0,
             'default_fee' => in_money($in, 'default_fee', 'دستمزد پیش‌فرض'),
@@ -700,7 +701,10 @@ function individual_qty(int $guests): int
 
 function line_total(?float $unit, int $qty): ?float
 {
-    return $unit === null ? null : round($unit * $qty, 2);
+    if ($unit === null) return null;
+    $total = round($unit * $qty, 2);
+    if ($total > MAX_MONEY) throw new ApiError('حاصل‌ضرب فی و تعداد بیش از حد بزرگ است. تعداد یا فی را بررسی کنید.');
+    return $total;
 }
 
 /** اعتبارسنجی مشترک فیلدهای مکان/تعداد/زمان */
@@ -797,6 +801,7 @@ function h_update_event_details(array $in, array $user): array
     $kept = 0;
     if ($qty !== $oldQty) {
         $kept = (int)q_val("SELECT COUNT(*) FROM event_services WHERE event_id = ? AND cost_type = 'individual' AND qty NOT IN (?, ?)", [$eventId, $oldQty, $qty]);
+        line_total((float)q_val("SELECT COALESCE(MAX(unit_price), 0) FROM event_services WHERE event_id = ? AND cost_type = 'individual' AND qty = ?", [$eventId, $oldQty]), $qty);
         q("UPDATE event_services SET qty = ?, frozen_price = CASE WHEN unit_price IS NULL THEN NULL ELSE unit_price * ? END WHERE event_id = ? AND cost_type = 'individual' AND qty = ?", [$qty, $qty, $eventId, $oldQty]);
     }
 
@@ -831,10 +836,16 @@ function h_get_events(array $in, array $user): array
             (SELECT COUNT(*) FROM event_tasks t WHERE t.event_id = e.id AND t.is_done = 0 AND t.due_at IS NOT NULL AND t.due_at < NOW() AND e.status <> 'cancelled') AS overdue_count
         FROM events e LEFT JOIN organizations o ON e.org_id = o.id LEFT JOIN venues v ON e.venue_id = v.id LEFT JOIN users m ON m.id = e.manager_id
         WHERE e.is_template = ? AND $where ORDER BY " . (!empty($in['archived']) ? 'e.archived_at DESC, e.id DESC' : 'e.id DESC'), [$tpl, ...$params]);
+    $fin = $user['perms']['finance'] ? events_finance($rows) : [];
+    // ردیف‌های فاکتور فقط برای رویدادهای تاییدشده لازم است (مقایسه با نسخه تاییدشده)
+    $svc = [];
+    foreach (array_chunk(array_column(array_filter($rows, fn($r) => !empty($r['client_approved_at'])), 'id'), 1000) as $ids) {
+        foreach (q_all('SELECT event_id, service_name, qty, unit_price, frozen_price FROM event_services WHERE event_id IN (' . implode(',', array_map('intval', $ids)) . ') ORDER BY id') as $s) $svc[(int)$s['event_id']][] = $s;
+    }
     foreach ($rows as &$r) {
-        $r['approval_outdated'] = approval_outdated((int)$r['id'], $r);
+        $r['approval_outdated'] = approval_outdated((int)$r['id'], $r, $svc[(int)$r['id']] ?? []);
         unset($r['portal_token'], $r['client_approved_hash']);
-        if ($user['perms']['finance']) $r['fin'] = event_finance((int)$r['id'], $r);
+        if ($user['perms']['finance']) $r['fin'] = $fin[(int)$r['id']];
     }
     unset($r);
     return $rows;
@@ -844,7 +855,7 @@ function h_get_event_detail(array $in, array $user): array
 {
     $eventId = in_id($in, 'id', 'رویداد');
     event_access($user, $eventId, 'read');
-    $event = q_one('SELECT e.*, o.name AS org_name, o.logo AS org_logo, v.name AS venue_name, m.full_name AS manager_name FROM events e LEFT JOIN organizations o ON e.org_id = o.id LEFT JOIN venues v ON e.venue_id = v.id LEFT JOIN users m ON m.id = e.manager_id WHERE e.id = ?', [$eventId]);
+    $event = q_one('SELECT e.*, o.name AS org_name, o.logo AS org_logo, v.name AS venue_name, v.address AS venue_address, v.gps_link AS venue_gps, m.full_name AS manager_name FROM events e LEFT JOIN organizations o ON e.org_id = o.id LEFT JOIN venues v ON e.venue_id = v.id LEFT JOIN users m ON m.id = e.manager_id WHERE e.id = ?', [$eventId]);
     $canTasks = can_event($user, $event, 'tasks');
     $canFin = can_event($user, $event, 'finance');
     if (!$canFin) unset($event['portal_token']); // همان دسترسی لازم برای ساخت و باطل کردن لینک
@@ -900,7 +911,7 @@ function h_get_my_tasks(array $in, array $user): array
 {
     $rows = q_all('SELECT t.id, t.event_id, t.title, t.role_tag, t.timing_tag, t.is_done, t.has_issue, t.issue_note, t.depends_on_id, t.due_at, p.title AS dep_title, p.is_done AS dep_done,
             (SELECT COUNT(*) FROM attachments a WHERE a.task_id = t.id) AS attach_count, (SELECT COUNT(*) FROM notes n WHERE n.task_id = t.id) AS note_count,
-            e.title AS event_title, e.start_date, e.end_date, e.status AS event_status, v.name AS venue_name, o.logo AS org_logo,
+            e.title AS event_title, e.start_date, e.end_date, e.status AS event_status, v.name AS venue_name, v.address AS venue_address, v.gps_link AS venue_gps, o.logo AS org_logo,
             (SELECT COUNT(*) FROM delegations d WHERE d.task_id = t.id AND d.status = \'pending\') AS pending_delegation
         FROM event_tasks t
         JOIN events e ON e.id = t.event_id
@@ -915,10 +926,10 @@ function h_get_my_tasks(array $in, array $user): array
         if (!isset($groups[$eid])) {
             $groups[$eid] = ['event' => [
                 'id' => $eid, 'title' => $r['event_title'], 'start_date' => $r['start_date'], 'end_date' => $r['end_date'],
-                'status' => $r['event_status'], 'venue_name' => $r['venue_name'], 'org_logo' => $r['org_logo'],
+                'status' => $r['event_status'], 'venue_name' => $r['venue_name'], 'venue_address' => $r['venue_address'], 'venue_gps' => $r['venue_gps'], 'org_logo' => $r['org_logo'],
             ], 'tasks' => []];
         }
-        foreach (['event_title', 'start_date', 'end_date', 'event_status', 'venue_name', 'org_logo'] as $k) unset($r[$k]);
+        foreach (['event_title', 'start_date', 'end_date', 'event_status', 'venue_name', 'venue_address', 'venue_gps', 'org_logo'] as $k) unset($r[$k]);
         $groups[$eid]['tasks'][] = $r;
     }
     return array_values($groups);
@@ -1037,6 +1048,10 @@ function h_update_task_info(array $in, array $user): array
     if (array_key_exists('due_at', $in)) {
         $due = in_datetime($in, 'due_at', 'موعد');
         $off = ($due && $ev['start_date']) ? (int)round((strtotime($due) - strtotime($ev['start_date'])) / 60) : null;
+    } elseif ($timing !== $task['timing_tag'] && $timing && $off !== null && $task['timing_tag'] && (int)$off === default_due_offset($task['timing_tag'], $ev['start_date'], $ev['end_date'])) {
+        // بدون تعیین موعد (مثلاً در قالب‌ها) موعد پیش‌فرض همراه فاز عوض می‌شود
+        $off = default_due_offset($timing, $ev['start_date'], $ev['end_date']);
+        $due = due_from_offset($ev['start_date'], $off);
     }
     q('UPDATE event_tasks SET title = ?, role_tag = ?, timing_tag = ?, due_at = ?, due_offset_min = ? WHERE id = ?', [$title, $role !== '' ? $role : null, $timing, $due, $off, $task['id']]);
     $changes = [];

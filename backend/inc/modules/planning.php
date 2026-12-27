@@ -26,7 +26,7 @@ function h_get_calendar(array $in, array $user): array
 {
     $from = in_datetime(['v' => ($in['from'] ?? '') . (strlen((string)($in['from'] ?? '')) === 10 ? ' 00:00' : '')], 'v', 'شروع بازه') ?? date('Y-m-01 00:00:00');
     $to = in_datetime(['v' => ($in['to'] ?? '') . (strlen((string)($in['to'] ?? '')) === 10 ? ' 23:59' : '')], 'v', 'پایان بازه') ?? date('Y-m-t 23:59:59');
-    $rows = q_all("SELECT e.id, e.title, e.status, e.start_date, e.end_date, e.venue_id, e.manager_id, e.guest_count, v.name AS venue_name, o.name AS org_name
+    $rows = q_all("SELECT e.id, e.title, e.status, e.archived_at, e.start_date, e.end_date, e.venue_id, e.manager_id, e.guest_count, v.name AS venue_name, o.name AS org_name
         FROM events e LEFT JOIN venues v ON v.id = e.venue_id LEFT JOIN organizations o ON o.id = e.org_id
         WHERE e.is_template = 0 AND e.start_date IS NOT NULL AND e.start_date <= ? AND COALESCE(e.end_date, DATE_ADD(e.start_date, INTERVAL 12 HOUR)) >= ?
         ORDER BY e.start_date ASC", [$to, $from]);
@@ -44,7 +44,7 @@ function h_get_calendar(array $in, array $user): array
     $n = count($rows);
     for ($i = 0; $i < $n; $i++) for ($j = $i + 1; $j < $n; $j++) {
         $a = $rows[$i]; $b = $rows[$j];
-        if (array_intersect([$a['status'], $b['status']], ['completed', 'cancelled'])) continue;
+        if (array_intersect([$a['status'], $b['status']], ['completed', 'cancelled']) || $a['archived_at'] || $b['archived_at']) continue;
         $wa = $win[(int)$a['id']]; $wb = $win[(int)$b['id']];
         if ($wa[0] >= $wb[1] || $wb[0] >= $wa[1]) continue;
         if ($a['venue_id'] && (int)$a['venue_id'] === (int)$b['venue_id']) {

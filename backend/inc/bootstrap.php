@@ -108,9 +108,19 @@ function db(): PDO
 
 function q(string $sql, array $params = []): PDOStatement
 {
-    $st = db()->prepare($sql);
-    $st->execute($params);
-    return $st;
+    $inTx = db()->inTransaction();
+    for ($try = 1; ; $try++) {
+        try {
+            $st = db()->prepare($sql);
+            $st->execute($params);
+            return $st;
+        } catch (PDOException $e) {
+            // قفل متقابل (deadlock): دیتابیس همین دستور را کامل برگردانده و تکرارش بی‌خطر است.
+            // داخل تراکنش کل کار برگشت خورده، پس تکرار یک دستور درست نیست.
+            if ((int)($e->errorInfo[1] ?? 0) !== 1213 || $try >= 5 || $inTx) throw $e;
+            usleep(random_int(5000, 40000) * $try);
+        }
+    }
 }
 
 function q_one(string $sql, array $params = []): ?array
@@ -472,6 +482,41 @@ function in_int(array $in, string $key, ?int $min = null, ?int $max = null, stri
     return $v;
 }
 
+// سقف مبلغ در ستون‌های decimal(15,2)
+const MAX_MONEY = 9999999999999;
+
+/** تلفن یا موبایل؛ موبایل ایران به شکل 09xxxxxxxxx ذخیره می‌شود. شماره خارجی باید با + یا 00 شروع شود */
+function in_phone(array $in, string $key, string $label, bool $mobile = false): string
+{
+    $raw = in_str($in, $key, 30, false, $label);
+    if ($raw === '') return '';
+    if ($m = normalize_mobile($raw)) return $m;
+    $v = preg_replace('/[\s().-]+/u', '', to_en_digits($raw));
+    if (preg_match('/^(?:\+|00)(?!98)\d{8,15}$/', $v)) return $v;
+    if (!$mobile && preg_match('/^(?:\+98|0098)?\d{4,11}$/', $v)) return $v;
+    throw new ApiError($label . ' معتبر نیست' . ($mobile ? ' (مثال: ۰۹۱۲۱۲۳۴۵۶۷).' : ' (مثال: ۰۲۱۸۸۷۷۶۶۵۵).'));
+}
+
+/** شماره شبا با کنترل رقم‌های کنترلی (mod 97)؛ خروجی: IR و ۲۴ رقم */
+function in_iban(array $in, string $key, string $label): string
+{
+    $v = strtoupper(preg_replace('/[\s-]+/u', '', to_en_digits(in_str($in, $key, 50, false, $label))));
+    if ($v === '') return '';
+    if (preg_match('/^\d{24}$/', $v)) $v = 'IR' . $v;
+    if (!preg_match('/^IR\d{24}$/', $v)) throw new ApiError($label . ' باید IR و ۲۴ رقم باشد.');
+    $rem = 0;
+    foreach (str_split(substr($v, 4) . '1827' . substr($v, 2, 2)) as $d) $rem = ($rem * 10 + (int)$d) % 97; // I=18, R=27
+    if ($rem !== 1) throw new ApiError($label . ' درست نیست. رقم‌ها را دوباره بررسی کنید.');
+    return $v;
+}
+
+/** اگر مقدار فیلد همان مقدار ذخیره‌شده قبلی باشد، بدون بررسی دوباره برگردانده می‌شود */
+function in_unless_same(array $in, string $key, ?array $existing, callable $parse): string
+{
+    $old = (string)($existing[$key] ?? '');
+    return $old !== '' && trim((string)(is_scalar($in[$key] ?? null) ? $in[$key] : '')) === trim($old) ? $old : $parse();
+}
+
 /** عدد اعشاری (مبلغ)؛ مقدار خالی => null */
 function in_money(array $in, string $key, string $label = ''): ?float
 {
@@ -481,7 +526,7 @@ function in_money(array $in, string $key, string $label = ''): ?float
     if (is_bool($v) || !is_numeric($v)) throw new ApiError(($label ?: $key) . ' باید یک عدد معتبر باشد.');
     $v = round((float)$v, 2);
     if ($v < 0) throw new ApiError(($label ?: $key) . ' نمی‌تواند منفی باشد.');
-    if ($v > 9999999999999) throw new ApiError(($label ?: $key) . ' بیش از حد بزرگ است.');
+    if ($v > MAX_MONEY) throw new ApiError(($label ?: $key) . ' بیش از حد بزرگ است.');
     return $v;
 }
 

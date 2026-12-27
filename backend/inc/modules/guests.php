@@ -45,12 +45,27 @@ function h_get_guests(array $in, array $user): array
     ];
 }
 
+/** ارقام همیشه انگلیسی و موبایل به یک شکل ذخیره می‌شود تا یک شماره دو مهمان جدا نشود */
+function guest_phone(string $raw): string
+{
+    return normalize_mobile($raw) ?? mb_substr(trim(preg_replace('/\s+/u', ' ', to_en_digits($raw))), 0, 20);
+}
+
+/** کلید تشخیص مهمان تکراری: نام (با یکسان‌سازی ی/ک، نیم‌فاصله و ارقام) + شماره */
+function guest_key(string $name, ?string $phone): string
+{
+    $name = preg_replace('/\s+/u', ' ', strtr(to_en_digits(mb_strtolower($name)), ['ي' => 'ی', 'ك' => 'ک', "\u{200c}" => ' ']));
+    return trim($name) . '|' . (normalize_mobile($phone) ?? preg_replace('/\D+/', '', to_en_digits((string)$phone)));
+}
+
+const GUEST_IMPORT_MAX = 5000; // در هر درخواست؛ فایل بزرگ‌تر را مرورگر چند تکه می‌فرستد
+
 function guest_fields(array $in): array
 {
     $cat = in_str($in, 'category', 30);
     return [
         in_str($in, 'full_name', 150, true, 'نام مهمان'),
-        in_str($in, 'phone', 20, false, 'تلفن'),
+        guest_phone(in_str($in, 'phone', 30, false, 'تلفن')),
         in_str($in, 'organization', 150, false, 'سازمان'),
         in_array($cat, GUEST_CATEGORIES, true) ? $cat : 'عادی',
     ];
@@ -86,16 +101,18 @@ function h_import_guests(array $in, array $user): array
 {
     $eventId = in_id($in, 'event_id', 'رویداد');
     guest_event_access($user, $eventId, true);
-    $rows = is_array($in['rows'] ?? null) ? array_slice($in['rows'], 0, 5000) : [];
-    $existing = array_flip(array_map(fn($r) => mb_strtolower(trim($r['full_name'])) . '|' . trim((string)$r['phone']), q_all('SELECT full_name, phone FROM guests WHERE event_id = ?', [$eventId])));
+    $rows = is_array($in['rows'] ?? null) ? array_values($in['rows']) : [];
+    if (count($rows) > GUEST_IMPORT_MAX) throw new ApiError('در هر نوبت حداکثر ' . GUEST_IMPORT_MAX . ' ردیف پذیرفته می‌شود. هیچ ردیفی وارد نشد.');
+    $offset = in_int($in, 'offset', 0, 10000000, 'شماره ردیف') ?? 0; // برای شماره درست ردیف در پیام خطای تکه‌های بعدی
+    $existing = array_flip(array_map(fn($r) => guest_key($r['full_name'], $r['phone']), q_all('SELECT full_name, phone FROM guests WHERE event_id = ?', [$eventId])));
     $added = 0; $skipped = 0; $errors = [];
     $ins = db()->prepare('INSERT INTO guests (event_id, full_name, phone, organization, category, qr_token) VALUES (?, ?, ?, ?, ?, ?)');
     db()->beginTransaction();
     foreach ($rows as $i => $r) {
-        if (!is_array($r)) continue;
+        if (!is_array($r)) { $skipped++; continue; }
         try { [$name, $phone, $org, $cat] = guest_fields($r); }
-        catch (ApiError $e) { if (count($errors) < 10) $errors[] = 'ردیف ' . ($i + 1) . ': ' . $e->getMessage(); $skipped++; continue; }
-        $key = mb_strtolower($name) . '|' . $phone;
+        catch (ApiError $e) { if (count($errors) < 10) $errors[] = 'ردیف ' . ($offset + $i + 1) . ': ' . $e->getMessage(); $skipped++; continue; }
+        $key = guest_key($name, $phone);
         if (isset($existing[$key])) { $skipped++; continue; }
         $ins->execute([$eventId, $name, $phone, $org, $cat, bin2hex(random_bytes(12))]);
         $existing[$key] = true; $added++;

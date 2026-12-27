@@ -211,7 +211,7 @@ export default function EventDashboard({ onOpen, onNewEvent, refreshKey, user })
                     <ul className="flex flex-wrap gap-2">
                         {templates.map(t => (
                             <li key={t.id} className="glass border rounded-2xl pl-2 pr-4 py-2 flex items-center gap-2 text-sm">
-                                <span className="text-slate-700 dark:text-slate-200">{toPersianNum(t.title)}</span>
+                                <button type="button" onClick={() => navigate(`events/${t.id}`)} className="font-semibold text-violet-700 dark:text-violet-300 hover:underline inline-flex items-center gap-1.5" aria-label={`باز کردن قالب ${t.title}`}><Icons.Edit /> {toPersianNum(t.title)}</button>
                                 <span className="text-xs text-slate-500">{toPersianNum(t.task_count)} کار</span>
                                 <button type="button" onClick={() => delTemplate(t)} className="p-1.5 text-red-500" aria-label={`حذف قالب ${t.title}`}><Icons.Trash /></button>
                             </li>

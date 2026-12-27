@@ -4,7 +4,7 @@ import { api } from '../lib/api';
 import { toPersianNum, safeJson, parseDate, formatMoney } from '../lib/utils';
 import { toast, confirmDialog } from '../lib/ui';
 import { Icons } from '../components/Icons';
-import JalaliDatePicker from '../components/JalaliDatePicker';
+import JalaliDatePicker, { hasPartialDate } from '../components/JalaliDatePicker';
 import { NumInput } from '../components/NumInput';
 
 const HYBRID_QUESTIONS = [
@@ -114,6 +114,7 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
     const countInCat = (catId) => selectedLines.filter(l => catId === null ? uncategorizedServices.includes(l.svc) : String(l.svc.category_id) === String(catId)).length;
 
     const validateStep = (s) => {
+        if (s >= 1 && hasPartialDate()) { toast('تاریخ انتخاب‌شده کامل نیست. آن را کامل کنید یا هر سه بخش را خالی بگذارید.', 'warning'); return false; }
         if (s >= 1 && !form.title.trim()) { toast('عنوان رویداد الزامی است.', 'warning'); setStep(1); return false; }
         const a = parseDate(form.start_date), b = parseDate(form.end_date);
         if (s >= 1 && a && b && b < a) { toast('تاریخ پایان رویداد نمی‌تواند قبل از تاریخ شروع باشد.', 'warning'); setStep(1); return false; }

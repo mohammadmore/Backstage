@@ -3,6 +3,7 @@ import { Fade } from '../lib/motion';
 import { api } from '../lib/api';
 import { toPersianNum, toJalaliDateTime, isOn, parseDate, detectPhase, isEventOver, TIMINGS, isOverdue, dueLabel } from '../lib/utils';
 import { navigate } from '../lib/router';
+import VenueAddress from '../components/VenueAddress';
 import { TaskExtrasModal } from '../components/ExtrasPanel';
 import { toast, formDialog } from '../lib/ui';
 import { Icons } from '../components/Icons';
@@ -135,6 +136,7 @@ export default function StaffDashboard({ user, onLogout, onChangePassword, onSec
                         <span className="flex items-center gap-1.5"><Icons.Calendar /> {toJalaliDateTime(g.event.start_date)}</span>
                         {!isPast(g) && <button type="button" onClick={() => navigate(`checkin/${g.event.id}`)} className="text-xs bg-white/15 border border-white/25 px-2.5 py-1 rounded-lg font-semibold">📷 پذیرش مهمانان</button>}
                     </div>
+                    <VenueAddress ev={g.event} className="text-slate-300 mt-2" linkClass="text-indigo-200" />
                     <div className="mt-3 flex items-center gap-3">
                         <div className="flex-1 h-1.5 rounded-full overflow-hidden bg-white/20" role="progressbar" aria-valuenow={doneN} aria-valuemax={total} aria-valuemin={0}><div className="bg-green-400 h-full" style={{ width: `${total ? (doneN / total) * 100 : 0}%` }} /></div>
                         <span className="text-xs text-slate-300">{toPersianNum(doneN)} از {toPersianNum(total)} انجام شده</span>
