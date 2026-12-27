@@ -11,6 +11,7 @@ export default function SecurityModal({ user, onDone, onClose, forced = false, o
     const [setup, setSetup] = useState(null);   // {secret, uri}
     const [code, setCode] = useState('');
     const [codes, setCodes] = useState(null);   // کدهای پشتیبان پس از فعال‌سازی
+    const [enabled, setEnabled] = useState(null); // کاربر به‌روزشده پس از فعال‌سازی (حالت الزامی)
     const [busy, setBusy] = useState(false);
 
     const begin = async () => { setBusy(true); const r = await api('twofa_setup_begin', {}); setBusy(false); if (r) setSetup(r); };
@@ -19,7 +20,11 @@ export default function SecurityModal({ user, onDone, onClose, forced = false, o
         setBusy(true);
         const r = await api('twofa_setup_confirm', { code });
         setBusy(false);
-        if (r) { setCodes(r.backup_codes); toast('ورود دومرحله‌ای فعال شد.'); onDone && onDone(r.user, true); }
+        if (!r) return;
+        setCodes(r.backup_codes);
+        toast('ورود دومرحله‌ای فعال شد.');
+        // در حالت الزامی، onDone این صفحه را می‌بندد؛ پس تا کاربر کدهای پشتیبان را نبیند و «تمام» نزند صدا زده نمی‌شود
+        if (forced) setEnabled(r.user); else if (onDone) onDone(r.user, true);
     };
     const disable = async () => {
         const v = await formDialog({ title: 'غیرفعال کردن ورود دومرحله‌ای', message: 'برای تایید، رمز عبور فعلی را وارد کنید.', fields: [{ name: 'password', label: 'رمز عبور', type: 'password', required: true }], confirmText: 'غیرفعال کن', danger: true });
@@ -36,7 +41,7 @@ export default function SecurityModal({ user, onDone, onClose, forced = false, o
                     <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed mb-4">این ۸ کد پشتیبان را در جای امن یادداشت کنید. اگر به گوشی دسترسی نداشتید، با هرکدام یک بار می‌توانید وارد شوید.</p>
                     <div className="grid grid-cols-2 gap-2 font-mono text-sm mb-5" dir="ltr">{codes.map(c => <span key={c} className="glass-soft border rounded-lg px-3 py-2 text-center">{c}</span>)}</div>
                     <button type="button" onClick={() => { navigator.clipboard && navigator.clipboard.writeText(codes.join('\n')); toast('کدها کپی شد.'); }} className="w-full mb-2 py-2.5 rounded-xl glass-soft border font-semibold">کپی کدها</button>
-                    <button type="button" onClick={onClose} className="w-full py-3 rounded-xl btn-grad font-bold">تمام</button>
+                    <button type="button" onClick={() => (forced ? onDone(enabled) : onClose())} className="w-full py-3 rounded-xl btn-grad font-bold">{forced ? 'کدها را ذخیره کردم' : 'تمام'}</button>
                 </>
             ) : setup ? (
                 <form onSubmit={confirm}>

@@ -63,6 +63,7 @@ $ROUTES = [
     'mark_notif_read'     => ['h_mark_notif_read', 'user', 'POST'],
     'mark_all_notifs_read'=> ['h_mark_all_notifs_read', 'user', 'POST'],
     'login_2fa'           => ['h_login_2fa', 'public', 'POST'],
+    'setup_admin'         => ['h_setup_admin', 'public', 'POST'],
 ];
 // ماژول‌های قابلیت‌ها (هر فایل مسیرهای خود را به $ROUTES اضافه می‌کند)
 foreach (glob(__DIR__ . '/inc/modules/*.php') as $__m) require $__m;
@@ -102,7 +103,7 @@ try {
     }
 
     // ارسال رمز عبور فقط روی HTTPS (در صورت فعال بودن force_https در تنظیمات)
-    if (in_array($action, ['login', 'change_password'], true) && !is_https() && !empty(app_config()['force_https']) && !is_local_request()) {
+    if (in_array($action, ['login', 'login_2fa', 'setup_admin', 'change_password'], true) && !is_https() && !empty(app_config()['force_https']) && !is_local_request()) {
         throw new ApiError('برای امنیت رمز عبور، سایت را با https:// باز کنید.', 403);
     }
 
@@ -127,7 +128,7 @@ try {
         throw new ApiError('ابتدا باید ورود دومرحله‌ای را برای حساب خود فعال کنید.', 403);
     }
     // نوشتن نشست تمام شد؛ قفل فایل نشست آزاد می‌شود تا درخواست‌های موازی معطل نمانند
-    if (!in_array($action, ['login', 'login_2fa', 'logout', 'change_password', 'twofa_setup_begin', 'twofa_setup_confirm'], true)) session_write_close();
+    if (!in_array($action, ['login', 'login_2fa', 'setup_admin', 'logout', 'change_password', 'twofa_setup_begin', 'twofa_setup_confirm'], true)) session_write_close();
 
     $result = $handler($input, $user);
     if (!is_array($result) || empty($result['__raw'])) json_out($result ?? ['success' => true]);
@@ -204,7 +205,7 @@ function h_login(array $in): array
     // ورود دومرحله‌ای: تا تایید کد، نشست کامل ساخته نمی‌شود
     if (twofa_mode() !== 'off' && (int)($found['totp_enabled'] ?? 0) === 1) {
         unset($_SESSION['uid'], $_SESSION['sv']);
-        $_SESSION['pending_2fa'] = ['uid' => (int)$found['id'], 'sv' => (int)$found['session_version'], 'at' => time(), 'tries' => 0];
+        $_SESSION['pending_2fa'] = ['uid' => (int)$found['id'], 'sv' => (int)$found['session_version'], 'at' => time()];
         return ['success' => true, 'twofa_required' => true];
     }
     $_SESSION['uid'] = (int)$found['id'];
@@ -213,15 +214,26 @@ function h_login(array $in): array
     return ['success' => true, 'user' => public_user($found)];
 }
 
-/** مرحله دوم ورود: کد ۶ رقمی برنامه احراز هویت یا یکی از کدهای پشتیبان */
+/**
+ * مرحله دوم ورود: کد ۶ رقمی برنامه احراز هویت یا یکی از کدهای پشتیبان.
+ * سقف تلاش برای هر حساب است، نه هر نشست یا IP؛ پس با ورود دوباره یا تعویض IP صفر نمی‌شود.
+ * پاسخ‌ها: 401 = کد اشتباه (همین مرحله)، 410 و 429 = برگشت به مرحله نام کاربری و رمز
+ */
 function h_login_2fa(array $in): array
 {
     $p = $_SESSION['pending_2fa'] ?? null;
-    if (!$p || time() - (int)$p['at'] > 300) { unset($_SESSION['pending_2fa']); throw new ApiError('زمان ورود به پایان رسید. دوباره نام کاربری و رمز را وارد کنید.', 401); }
-    if ((int)$p['tries'] >= 5) { unset($_SESSION['pending_2fa']); throw new ApiError('تعداد تلاش‌ها زیاد بود. دوباره وارد شوید.', 429); }
-    $_SESSION['pending_2fa']['tries'] = (int)$p['tries'] + 1;
+    if (!$p || time() - (int)$p['at'] > 300) { unset($_SESSION['pending_2fa']); throw new ApiError('زمان ورود به پایان رسید. دوباره نام کاربری و رمز را وارد کنید.', 410); }
     $u = q_one('SELECT * FROM users WHERE id = ?', [(int)$p['uid']]);
-    if (!$u || (int)$u['totp_enabled'] !== 1) throw new ApiError('حساب کاربری نامعتبر است.', 401);
+    if (!$u || (int)$u['totp_enabled'] !== 1) { unset($_SESSION['pending_2fa']); throw new ApiError('حساب کاربری نامعتبر است. دوباره وارد شوید.', 410); }
+    // تلاش پیش از بررسی کد ثبت می‌شود تا درخواست‌های هم‌زمان هم شمرده شوند
+    $key = '2fa:' . (int)$u['id'];
+    q('INSERT INTO login_attempts (ip, username) VALUES (?, ?)', [$key, mb_substr((string)$u['username'], 0, 50)]);
+    $attemptId = (int)db()->lastInsertId();
+    if ((int)q_val('SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND created_at > (NOW() - INTERVAL 15 MINUTE)', [$key]) > TWOFA_MAX_TRIES) {
+        q('DELETE FROM login_attempts WHERE id = ?', [$attemptId]);
+        unset($_SESSION['pending_2fa']);
+        throw new ApiError('تعداد کدهای اشتباه برای این حساب زیاد است. ۱۵ دقیقه دیگر دوباره تلاش کنید.', 429);
+    }
     $code = trim(to_en_digits((string)($in['code'] ?? '')));
     $ok = false;
     if (preg_match('/^\d{6}$/', $code)) {
@@ -233,10 +245,8 @@ function h_login_2fa(array $in): array
             if (password_verify(strtolower($code), (string)$h)) { unset($codes[$i]); q('UPDATE users SET totp_backup = ? WHERE id = ?', [jenc(array_values($codes)), $u['id']]); $ok = true; break; }
         }
     }
-    if (!$ok) {
-        q('INSERT INTO login_attempts (ip, username) VALUES (?, ?)', [client_ip(), mb_substr((string)$u['username'], 0, 50)]);
-        throw new ApiError('کد واردشده صحیح نیست.', 401);
-    }
+    if (!$ok) throw new ApiError('کد واردشده صحیح نیست.', 401);
+    q('DELETE FROM login_attempts WHERE ip = ?', [$key]);
     unset($_SESSION['pending_2fa']);
     session_regenerate_id(true);
     $_SESSION['uid'] = (int)$u['id'];
@@ -258,7 +268,55 @@ function h_logout(): array
 
 function h_me(): array
 {
-    return ['user' => current_user()];
+    $u = current_user();
+    return $u ? ['user' => $u] : ['user' => null, 'needs_setup' => !has_admin()];
+}
+
+function has_admin(): bool
+{
+    return (bool)q_val("SELECT id FROM users WHERE is_shadow = 0 AND role IN ('" . implode("','", ADMIN_ROLES) . "') LIMIT 1");
+}
+
+/**
+ * نصب تازه: ساخت اولین مدیر سیستم.
+ * فقط وقتی هیچ مدیری نیست و فقط با کلیدی که صاحب هاست در inc/config.php نوشته است
+ * (تا کسی که زودتر آدرس سایت را پیدا کند نتواند خودش را مدیر کند).
+ */
+function h_setup_admin(array $in): array
+{
+    if (has_admin()) throw new ApiError('مدیر سیستم قبلاً ساخته شده است. صفحه را دوباره باز کنید و وارد شوید.', 409);
+    $key = trim((string)app_config()['setup_key']);
+    if (mb_strlen($key) < 12) throw new ApiError('ابتدا در فایل inc/config.php مقدار setup_key را با یک عبارت حداقل ۱۲ کاراکتری پر کنید.', 403);
+    $ip = client_ip();
+    if ((int)q_val('SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND created_at > (NOW() - INTERVAL 15 MINUTE)', [$ip]) >= (int)app_config()['max_login_attempts']) {
+        throw new ApiError('تعداد تلاش‌های ناموفق زیاد است. ۱۵ دقیقه دیگر دوباره تلاش کنید.', 429);
+    }
+    if (!hash_equals($key, in_str($in, 'setup_key', 255))) {
+        q("INSERT INTO login_attempts (ip, username) VALUES (?, '#setup')", [$ip]);
+        throw new ApiError('کلید راه‌اندازی با مقدار setup_key در inc/config.php یکی نیست.', 403);
+    }
+    $fullName = in_str($in, 'full_name', 100, true, 'نام و نام خانوادگی');
+    $username = in_str($in, 'username', 50, true, 'نام کاربری');
+    if (preg_match('/\s/u', $username)) throw new ApiError('نام کاربری نباید فاصله داشته باشد.');
+    $password = is_string($in['password'] ?? null) ? $in['password'] : '';
+    if ($problem = password_problem($password, $username)) throw new ApiError($problem);
+
+    if ((int)q_val("SELECT GET_LOCK('event_master_setup', 10)") !== 1) throw new ApiError('چند لحظه دیگر دوباره تلاش کنید.', 503);
+    try {
+        if (has_admin()) throw new ApiError('مدیر سیستم قبلاً ساخته شده است. صفحه را دوباره باز کنید و وارد شوید.', 409);
+        if (q_val('SELECT id FROM users WHERE username = ?', [$username])) throw new ApiError('این نام کاربری قبلاً استفاده شده است.');
+        q("INSERT INTO users (username, password, full_name, role, is_shadow, rating_score, rating_count) VALUES (?, ?, ?, 'superadmin', 0, 0, 0)", [$username, password_hash($password, PASSWORD_DEFAULT), $fullName]);
+        $id = (int)db()->lastInsertId();
+    } finally {
+        q("SELECT RELEASE_LOCK('event_master_setup')");
+    }
+    q('DELETE FROM login_attempts WHERE ip = ?', [$ip]);
+    $u = q_one('SELECT * FROM users WHERE id = ?', [$id]);
+    session_regenerate_id(true);
+    $_SESSION['uid'] = $id;
+    $_SESSION['sv'] = (int)$u['session_version'];
+    $_SESSION['last_seen'] = time();
+    return ['success' => true, 'user' => public_user($u)];
 }
 
 function h_update_theme(array $in, array $user): array
@@ -530,6 +588,10 @@ function h_delete_master_item(array $in): array
         if (!$u) throw new ApiError('کاربر یافت نشد.', 404);
         $open = (int)q_val("SELECT COUNT(*) FROM event_tasks t JOIN events e ON e.id = t.event_id WHERE t.assignee_id = ? AND e.status <> 'completed'", [$id]);
         if ($open > 0) throw new ApiError("این همکار متصدی {$open} وظیفه در رویدادهای جاری است. ابتدا وظایف را به فرد دیگری منتقل کنید (یا کاربر را خاموش کنید).");
+        $due = q_one('SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM event_staff_fees WHERE user_id = ? AND amount > 0 AND paid_at IS NULL', [$id]);
+        if ((int)$due['n'] > 0) throw new ApiError("این همکار در {$due['n']} رویداد دستمزد تسویه‌نشده دارد (جمع " . number_format((float)$due['total']) . ' تومان). ابتدا آن را تسویه یا حذف کنید (یا کاربر را خاموش کنید).');
+        // دستمزدهای تسویه‌شده در هزینه رویداد می‌مانند؛ نام همکار کنارشان نگه داشته می‌شود
+        q('UPDATE event_staff_fees SET staff_name = (SELECT full_name FROM users WHERE id = ?) WHERE user_id = ?', [$id, $id]);
         $dels = q_all("SELECT id FROM delegations WHERE status = 'pending' AND (from_user_id = ? OR to_user_id = ?)", [$id, $id]);
         foreach ($dels as $d) q("UPDATE notifications SET is_read = 1 WHERE type = 'delegation' AND ref_id = ?", [$d['id']]);
         q("UPDATE delegations SET status = 'cancelled' WHERE status = 'pending' AND (from_user_id = ? OR to_user_id = ?)", [$id, $id]);
@@ -678,23 +740,39 @@ function h_update_event_details(array $in, array $user): array
         if ($managerId !== null && !q_val("SELECT id FROM users WHERE id = ? AND role = 'manager'", [$managerId])) throw new ApiError('مدیر پروژه انتخاب‌شده معتبر نیست.');
     }
     $title = array_key_exists('title', $in) ? in_str($in, 'title', 255, true, 'عنوان رویداد') : $ev['title'];
+    $orgId = $ev['org_id'] !== null ? (int)$ev['org_id'] : null;
+    if (array_key_exists('org_id', $in)) {
+        $orgId = in_int($in, 'org_id', 1, null, 'سازمان');
+        if ($orgId !== null && !q_val('SELECT id FROM organizations WHERE id = ?', [$orgId])) throw new ApiError('سازمان انتخاب‌شده وجود ندارد.');
+    }
+    $contact = array_key_exists('contact_name', $in) ? in_str($in, 'contact_name', 100, false, 'نماینده کارفرما') : (string)$ev['contact_name'];
+    $type = array_key_exists('event_type', $in) ? in_str($in, 'event_type', 100, false, 'نوع رویداد') : (string)$ev['event_type'];
     $pdo = db();
     $pdo->beginTransaction();
-    q('UPDATE events SET title = ?, venue_id = ?, guest_count = ?, start_date = ?, end_date = ?, manager_id = ? WHERE id = ?', [$title, $venueId, $guests, $start, $end, $managerId, $eventId]);
+    q('UPDATE events SET title = ?, event_type = ?, org_id = ?, contact_name = ?, venue_id = ?, guest_count = ?, start_date = ?, end_date = ?, manager_id = ? WHERE id = ?', [$title, $type, $orgId, $contact, $venueId, $guests, $start, $end, $managerId, $eventId]);
     if ($ev['start_date'] !== $start) recompute_due_dates($eventId);
     if ((int)$ev['manager_id'] !== (int)$managerId && $managerId) notify($managerId, "مدیریت رویداد «{$title}» به شما سپرده شد.", 'info', $eventId);
+    // ردیف‌های نفری فقط با تغییر تعداد مهمانان به‌روز می‌شوند و ردیفی که تعدادش دستی عوض شده دست نمی‌خورد
+    $oldQty = individual_qty((int)$ev['guest_count']);
     $qty = individual_qty($guests);
-    q("UPDATE event_services SET qty = ?, frozen_price = CASE WHEN unit_price IS NULL THEN NULL ELSE unit_price * ? END WHERE event_id = ? AND cost_type = 'individual'", [$qty, $qty, $eventId]);
+    $kept = 0;
+    if ($qty !== $oldQty) {
+        $kept = (int)q_val("SELECT COUNT(*) FROM event_services WHERE event_id = ? AND cost_type = 'individual' AND qty NOT IN (?, ?)", [$eventId, $oldQty, $qty]);
+        q("UPDATE event_services SET qty = ?, frozen_price = CASE WHEN unit_price IS NULL THEN NULL ELSE unit_price * ? END WHERE event_id = ? AND cost_type = 'individual' AND qty = ?", [$qty, $qty, $eventId, $oldQty]);
+    }
 
     $changes = [];
     if ((int)$ev['guest_count'] !== $guests) $changes[] = "تعداد مهمانان از {$ev['guest_count']} به {$guests}";
     if ((int)$ev['venue_id'] !== (int)$venueId) $changes[] = 'مکان برگزاری';
     if ($ev['start_date'] !== $start || $ev['end_date'] !== $end) $changes[] = 'زمان‌بندی';
     if ($ev['title'] !== $title) $changes[] = 'عنوان';
+    if ((int)$ev['org_id'] !== (int)$orgId) $changes[] = 'مشتری / سازمان';
+    if ((string)$ev['contact_name'] !== $contact) $changes[] = 'نماینده کارفرما';
+    if ((string)$ev['event_type'] !== $type) $changes[] = 'نوع رویداد';
     if ((int)$ev['manager_id'] !== (int)$managerId) $changes[] = 'مدیر پروژه';
     log_action($eventId, $changes ? 'اطلاعات پایه رویداد ویرایش شد: ' . implode('، ', $changes) . '.' : 'اطلاعات پایه رویداد بدون تغییر ذخیره شد.');
     $pdo->commit();
-    return ['success' => true];
+    return ['success' => true, 'kept_rows' => $kept];
 }
 
 function h_get_events(array $in, array $user): array
@@ -713,7 +791,8 @@ function h_get_events(array $in, array $user): array
         FROM events e LEFT JOIN organizations o ON e.org_id = o.id LEFT JOIN venues v ON e.venue_id = v.id LEFT JOIN users m ON m.id = e.manager_id
         WHERE e.is_template = ? AND $where ORDER BY " . (!empty($in['archived']) ? 'e.archived_at DESC, e.id DESC' : 'e.id DESC'), [$tpl, ...$params]);
     foreach ($rows as &$r) {
-        unset($r['portal_token']);
+        $r['approval_outdated'] = approval_outdated((int)$r['id'], $r);
+        unset($r['portal_token'], $r['client_approved_hash']);
         if ($user['perms']['finance']) $r['fin'] = event_finance((int)$r['id'], $r);
     }
     unset($r);
@@ -728,6 +807,8 @@ function h_get_event_detail(array $in, array $user): array
     $canTasks = can_event($user, $event, 'tasks');
     $canFin = can_event($user, $event, 'finance');
     if (!$canTasks) unset($event['portal_token']);
+    $event['approval_outdated'] = approval_outdated($eventId, $event);
+    unset($event['client_approved_hash']);
     $out = [
         'event' => $event,
         'access' => ['tasks' => $canTasks, 'finance' => $canFin, 'admin' => $user['is_admin']],
@@ -739,7 +820,7 @@ function h_get_event_detail(array $in, array $user): array
         'logs' => q_all('SELECT * FROM event_logs WHERE event_id = ? ORDER BY id DESC', [$eventId]),
         'delegations' => q_all("SELECT d.*, uf.full_name AS from_name, ut.full_name AS to_name, t.title AS task_title FROM delegations d JOIN users uf ON d.from_user_id = uf.id JOIN users ut ON d.to_user_id = ut.id JOIN event_tasks t ON d.task_id = t.id WHERE d.event_id = ? AND d.status = 'pending' ORDER BY d.id ASC", [$eventId]),
         'payments' => q_all('SELECT * FROM payments WHERE event_id = ? ORDER BY paid_at ASC, id ASC', [$eventId]),
-        'fees' => $canFin ? q_all('SELECT f.*, u.full_name, u.iban, u.default_fee FROM event_staff_fees f JOIN users u ON u.id = f.user_id WHERE f.event_id = ? ORDER BY u.full_name', [$eventId]) : [],
+        'fees' => $canFin ? q_all('SELECT f.*, ' . FEE_NAME_SQL . ' AS full_name, u.id IS NULL AS staff_deleted, u.iban, u.default_fee FROM event_staff_fees f LEFT JOIN users u ON u.id = f.user_id WHERE f.event_id = ? ORDER BY full_name', [$eventId]) : [],
         'ratings' => q_all('SELECT * FROM ratings WHERE event_id = ?', [$eventId]),
         'conflicts' => event_conflicts($eventId),
         'fin' => event_finance($eventId, $event),
@@ -961,9 +1042,13 @@ function h_delete_finance_item(array $in, array $user): array
 function h_update_finance_totals(array $in, array $user): array
 {
     $eventId = in_id($in, 'event_id', 'رویداد');
-    event_access($user, $eventId, 'finance');
+    $ev = event_access($user, $eventId, 'finance');
     $discount = in_money($in, 'discount', 'تخفیف') ?? 0;
     $tax = in_int($in, 'tax_percent', 0, 100, 'درصد مالیات') ?? 0;
+    $sub = event_finance($eventId, $ev)['subtotal'];
+    if ($discount > $sub && abs($discount - (float)$ev['discount']) >= 0.01) {
+        throw new ApiError('تخفیف نمی‌تواند از جمع ردیف‌های فاکتور (' . number_format($sub) . ' تومان) بیشتر باشد.');
+    }
     // بیعانه اکنون به‌صورت پرداخت جداگانه ثبت می‌شود
     q('UPDATE events SET discount = ?, tax_percent = ? WHERE id = ?', [$discount, $tax, $eventId]);
     log_action($eventId, 'ضرایب فاکتور نهایی (تخفیف/مالیات) به‌روزرسانی شد.');

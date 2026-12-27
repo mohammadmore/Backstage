@@ -23,9 +23,9 @@ export default function PortalPage({ token }) {
         e.preventDefault();
         if (!form.name.trim()) return toast('نام خود را وارد کنید.', 'warning');
         setBusy(true);
-        const r = await api('portal_approve', { token, name: form.name.trim(), note: form.note.trim() });
+        const r = await api('portal_approve', { token, name: form.name.trim(), note: form.note.trim(), invoice_hash: d.invoice_hash }, {}, { onError: () => load() });
         setBusy(false);
-        if (r) { toast('تایید شما ثبت شد. سپاسگزاریم.'); load(); }
+        if (r) { toast('تایید شما ثبت شد. سپاسگزاریم.'); setForm({ name: '', note: '' }); load(); }
     };
 
     if (err) return <div className="min-h-screen flex items-center justify-center p-6"><div className="glass-strong rounded-3xl p-8 max-w-md text-center"><h1 className="text-lg font-bold text-slate-800 dark:text-white mb-2">لینک نامعتبر</h1><p className="text-sm text-slate-600 dark:text-slate-300">{err}</p></div></div>;
@@ -103,10 +103,13 @@ export default function PortalPage({ token }) {
 
             <section className="glass-strong rounded-3xl border p-5 sm:p-6 print:hidden" aria-labelledby="ap-h">
                 <h2 id="ap-h" className="font-bold text-lg text-slate-800 dark:text-white mb-2">تایید پیش‌فاکتور</h2>
-                {ev.client_approved_at ? (
-                    <p className="text-emerald-700 dark:text-emerald-400 font-semibold">✓ این پیش‌فاکتور در {toJalaliDateTime(ev.client_approved_at)} توسط {ev.client_approved_name} تایید شده است.{ev.client_note && <span className="block text-sm font-normal text-slate-600 dark:text-slate-300 mt-1">توضیح: {ev.client_note}</span>}</p>
+                {ev.client_approved_at && !ev.approval_outdated ? (
+                    <p className="text-emerald-700 dark:text-emerald-400 font-semibold">✓ این پیش‌فاکتور در {toJalaliDateTime(ev.client_approved_at)} توسط {ev.client_approved_name}{ev.client_approved_total !== null && <> به مبلغ <span dir="ltr">{formatMoney(ev.client_approved_total)}</span> تومان</>} تایید شده است.{ev.client_note && <span className="block text-sm font-normal text-slate-600 dark:text-slate-300 mt-1">توضیح: {ev.client_note}</span>}</p>
                 ) : (
                     <form onSubmit={approve} className="space-y-3">
+                        {ev.approval_outdated && (
+                            <p className="glass-soft border border-amber-300 dark:border-amber-700 rounded-xl p-3 text-sm font-semibold text-amber-800 dark:text-amber-300 leading-relaxed">⚠ پیش‌فاکتور پس از تایید قبلی ({ev.client_approved_name}، {toJalaliDate(ev.client_approved_at)}{ev.client_approved_total !== null && <>، مبلغ <span dir="ltr">{formatMoney(ev.client_approved_total)}</span> تومان</>}) تغییر کرده است. لطفاً نسخه جدید را بررسی و دوباره تایید کنید.</p>
+                        )}
                         <p className="text-sm text-slate-600 dark:text-slate-300">در صورت موافقت با خدمات و مبالغ بالا، نام خود را وارد و تایید کنید. مجری رویداد بلافاصله مطلع می‌شود.</p>
                         <label className="block text-sm">نام و نام خانوادگی تاییدکننده<input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} className="mt-1 w-full glass-field border-2 p-3 rounded-xl" required /></label>
                         <label className="block text-sm">توضیحات (اختیاری)<textarea rows={2} value={form.note} onChange={e => setForm({ ...form, note: e.target.value })} className="mt-1 w-full glass-field border-2 p-3 rounded-xl" /></label>

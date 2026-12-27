@@ -18,6 +18,9 @@ $ROUTES += [
     'rate'             => ['h_rate', 'planner', 'POST'],
 ];
 
+// نام همکار در ردیف دستمزد، حتی اگر حساب او حذف شده باشد (u = users، f = event_staff_fees)
+const FEE_NAME_SQL = "COALESCE(u.full_name, CONCAT(f.staff_name, ' (حذف‌شده)'), 'همکار حذف‌شده')";
+
 function in_date(array $in, string $key, string $label): ?string
 {
     $v = trim(to_en_digits((string)($in[$key] ?? '')));
@@ -64,8 +67,15 @@ function h_set_staff_fee(array $in, array $user): array
     if (!$u) throw new ApiError('همکار یافت نشد.');
     $amount = in_money($in, 'amount', 'دستمزد') ?? 0;
     $note = in_str($in, 'note', 255, false, 'توضیح');
+    $pdo = db();
+    $pdo->beginTransaction();
+    $old = q_one('SELECT amount, paid_at FROM event_staff_fees WHERE event_id = ? AND user_id = ? FOR UPDATE', [$eventId, $uid]);
+    if ($old && $old['paid_at'] && abs((float)$old['amount'] - $amount) >= 0.01) {
+        throw new ApiError("دستمزد «{$u['full_name']}» قبلاً به مبلغ " . number_format((float)$old['amount']) . ' تومان تسویه شده است. برای تغییر مبلغ، ابتدا تسویه را لغو کنید.');
+    }
     q('INSERT INTO event_staff_fees (event_id, user_id, amount, note) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE amount = VALUES(amount), note = VALUES(note)', [$eventId, $uid, $amount, $note ?: null]);
     log_action($eventId, "دستمزد «{$u['full_name']}» برای این رویداد " . number_format($amount) . ' تومان ثبت شد.');
+    $pdo->commit();
     return ['success' => true];
 }
 
@@ -82,7 +92,7 @@ function h_fill_default_fees(array $in, array $user): array
 
 function h_mark_fee_paid(array $in, array $user): array
 {
-    $f = q_one('SELECT f.*, u.full_name FROM event_staff_fees f JOIN users u ON u.id = f.user_id WHERE f.id = ?', [in_id($in, 'id', 'دستمزد')]);
+    $f = q_one('SELECT f.*, ' . FEE_NAME_SQL . ' AS full_name FROM event_staff_fees f LEFT JOIN users u ON u.id = f.user_id WHERE f.id = ?', [in_id($in, 'id', 'دستمزد')]);
     if (!$f) throw new ApiError('ردیف دستمزد یافت نشد.', 404);
     event_access($user, (int)$f['event_id'], 'finance');
     $paid = in_bool($in, 'paid');
@@ -105,9 +115,9 @@ function h_delete_staff_fee(array $in, array $user): array
 function h_get_payouts(array $in, array $user): array
 {
     if (!$user['perms']['payouts']) throw new ApiError('شما به گزارش تسویه نیروها دسترسی ندارید.', 403);
-    $rows = q_all("SELECT f.id, f.event_id, f.amount, f.note, f.paid_at, e.title AS event_title, e.start_date, u.id AS user_id, u.full_name, u.iban, u.phone
-        FROM event_staff_fees f JOIN events e ON e.id = f.event_id JOIN users u ON u.id = f.user_id
-        WHERE " . (!empty($in['all']) ? '1=1' : 'f.paid_at IS NULL') . ' AND f.amount > 0 ORDER BY u.full_name, e.start_date');
+    $rows = q_all("SELECT f.id, f.event_id, f.amount, f.note, f.paid_at, e.title AS event_title, e.start_date, f.user_id, " . FEE_NAME_SQL . " AS full_name, u.iban, u.phone
+        FROM event_staff_fees f JOIN events e ON e.id = f.event_id LEFT JOIN users u ON u.id = f.user_id
+        WHERE " . (!empty($in['all']) ? '1=1' : 'f.paid_at IS NULL') . ' AND f.amount > 0 ORDER BY full_name, e.start_date');
     $by = [];
     foreach ($rows as $r) {
         $k = (int)$r['user_id'];
@@ -119,6 +129,22 @@ function h_get_payouts(array $in, array $user): array
 }
 
 // ---------- گزارش‌ها ----------
+/** ماه شمسی یک تاریخ میلادی، مثل «1406-01» (نوروز ۲۰ یا ۲۱ مارس است؛ پس ماه میلادی مبنای درستی نیست) */
+function jalali_month_key(string $date): string
+{
+    [$gy, $gm, $gd] = array_map('intval', explode('-', substr($date, 0, 10)));
+    $gy2 = $gm > 2 ? $gy + 1 : $gy;
+    $days = 355666 + 365 * $gy + intdiv($gy2 + 3, 4) - intdiv($gy2 + 99, 100) + intdiv($gy2 + 399, 400) + $gd
+        + [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334][$gm - 1];
+    $jy = -1595 + 33 * intdiv($days, 12053);
+    $days %= 12053;
+    $jy += 4 * intdiv($days, 1461);
+    $days %= 1461;
+    if ($days > 365) { $jy += intdiv($days - 1, 365); $days = ($days - 1) % 365; }
+    $jm = $days < 186 ? 1 + intdiv($days, 31) : 7 + intdiv($days - 186, 30);
+    return sprintf('%04d-%02d', $jy, $jm);
+}
+
 function h_get_reports(array $in, array $user): array
 {
     $from = in_date($in, 'from', 'شروع بازه') ?? date('Y-m-d', strtotime('-11 months', strtotime(date('Y-m-01'))));
@@ -134,7 +160,7 @@ function h_get_reports(array $in, array $user): array
         $tot['revenue'] += $f['total']; $tot['paid'] += $f['paid']; $tot['fees'] += $f['fees']; $tot['tbd_rows'] += $f['tbd'];
         if ($f['remaining'] > 0) { $tot['outstanding'] += $f['remaining']; $receivables[] = ['id' => (int)$e['id'], 'title' => $e['title'], 'start_date' => $e['start_date'], 'total' => $f['total'], 'paid' => $f['paid'], 'remaining' => $f['remaining']]; }
         $status[$e['status']] = ($status[$e['status']] ?? 0) + 1;
-        $m = substr((string)($e['start_date'] ?? $e['created_at']), 0, 7);
+        $m = jalali_month_key((string)($e['start_date'] ?? $e['created_at']));
         $months[$m] = $months[$m] ?? ['month' => $m, 'revenue' => 0, 'paid' => 0, 'events' => 0];
         $months[$m]['revenue'] += $f['total']; $months[$m]['paid'] += $f['paid']; $months[$m]['events']++;
     }

@@ -5,7 +5,7 @@
 // - چند API خواندنی (وظایف من، اعلان‌ها، مهمانان): اول شبکه، در صورت قطعی آخرین پاسخ
 // - هیچ درخواست تغییری (POST) کش نمی‌شود
 // ---------------------------------------------------------------
-const VERSION = 'evm-v4';
+const VERSION = 'evm-v5';
 const SHELL = `${VERSION}-shell`;
 const API = `${VERSION}-api`;
 const OFFLINE_ACTIONS = ['me', 'get_branding', 'get_my_tasks', 'get_notifications', 'get_guests'];

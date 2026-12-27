@@ -3,10 +3,38 @@ import { useBranding } from '../lib/branding';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api';
 import { toast, confirmDialog, formDialog } from '../lib/ui';
-import { toPersianNum, toJalaliDateTime, matches, exportToCSV } from '../lib/utils';
+import { toPersianNum, toEnDigits, toJalaliDateTime, matches, exportToCSV } from '../lib/utils';
 import { navigate } from '../lib/router';
 import { Icons } from '../components/Icons';
 import { qrDataUrl } from '../components/QrImage';
+
+/**
+ * اگر سطر اول عنوان ستون‌هاست جای هر ستون را برمی‌گرداند، وگرنه null.
+ * کلمه‌ها کامل مقایسه می‌شوند؛ «بهنام رضایی» عنوان نیست و «نام سازمان» ستون سازمان است، نه نام مهمان.
+ */
+function csvHeader(cells) {
+    if (cells.some(c => (toEnDigits(c).match(/\d/g) || []).length >= 7)) return null; // سطری که شماره تلفن دارد داده است
+    const col = { name: -1, last: -1, phone: -1, org: -1, cat: -1 };
+    let labels = 0;
+    cells.forEach((cell, i) => {
+        const w = cell.toLowerCase().replace(/ي/g, 'ی').replace(/ك/g, 'ک').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+        const has = (...names) => names.some(n => w.includes(n));
+        const set = (k) => { labels++; if (col[k] === -1) col[k] = i; };
+        if (has('سازمان', 'شرکت', 'موسسه', 'org', 'organization', 'organisation', 'company') && !has('کننده', 'کنندگان')) set('org');
+        else if (has('تلفن', 'موبایل', 'همراه', 'تماس', 'phone', 'mobile', 'tel', 'cell')) set('phone');
+        else if (has('دسته', 'نوع', 'category', 'type')) set('cat');
+        else if ((has('خانوادگی') && !has('و')) || has('surname', 'lastname') || (has('last', 'family') && has('name'))) set('last');
+        else if (has('نام', 'اسم', 'name', 'firstname', 'fullname')) set('name');
+    });
+    if (col.name === -1 && col.last === -1) {
+        // عنوان «مهمان»/«میهمان» هم ستون نام است، به شرطی که ستون دیگری نشان دهد این سطر عنوان است
+        const g = cells.findIndex(c => /^(مهمان|میهمان|مهمانان|guest|guests)$/.test(c.trim().toLowerCase()));
+        if (g >= 0 && labels > 0) col.name = g;
+    }
+    // یک داده مثل «شرکت الف» هم کلمه «شرکت» دارد؛ پس بدون ستون نام، فقط وقتی همه خانه‌ها عنوان باشند سطر عنوان است
+    if (col.name === -1 && col.last === -1) return cells.length > 1 && labels === cells.length ? col : null;
+    return col;
+}
 
 /** خواندن CSV ساده (با پشتیبانی از جداکننده , یا ; یا تب و ستون‌های فارسی/انگلیسی) */
 export function parseGuestCsv(text) {
@@ -14,12 +42,14 @@ export function parseGuestCsv(text) {
     if (!lines.length) return [];
     const sep = [',', ';', '\t'].sort((a, b) => lines[0].split(b).length - lines[0].split(a).length)[0];
     const split = (l) => { const out = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map(s => s.trim()); };
-    const head = split(lines[0]).map(h => h.toLowerCase());
-    const find = (...names) => head.findIndex(h => names.some(n => h.includes(n)));
-    let iName = find('نام', 'name'), iPhone = find('تلفن', 'موبایل', 'phone', 'mobile'), iOrg = find('سازمان', 'شرکت', 'org', 'company'), iCat = find('دسته', 'نوع', 'category', 'type');
-    let body = lines.slice(1);
-    if (iName === -1) { iName = 0; iPhone = 1; iOrg = 2; iCat = 3; body = lines; } // بدون سطر عنوان
-    return body.map(split).map(c => ({ full_name: c[iName] || '', phone: iPhone >= 0 ? c[iPhone] || '' : '', organization: iOrg >= 0 ? c[iOrg] || '' : '', category: iCat >= 0 ? c[iCat] || '' : '' })).filter(r => r.full_name);
+    const first = split(lines[0]);
+    const cols = csvHeader(first);
+    // بدون سطر عنوان: نام، تلفن، سازمان، دسته
+    const col = cols || { name: 0, last: -1, phone: 1, org: 2, cat: 3 };
+    const at = (c, i) => (i >= 0 && c[i]) || '';
+    return (cols ? lines.slice(1) : lines).map(split)
+        .map(c => ({ full_name: [at(c, col.name), at(c, col.last)].filter(Boolean).join(' '), phone: at(c, col.phone), organization: at(c, col.org), category: at(c, col.cat) }))
+        .filter(r => r.full_name);
 }
 
 export default function GuestsTab({ eventId, eventTitle }) {

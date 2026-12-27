@@ -3,7 +3,7 @@ import { useBranding } from '../lib/branding';
 import { SlideGroup, Fade } from '../lib/motion';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api';
-import { toPersianNum, toJalaliDate, toJalaliDateTime, parseDate, isOn, exportToCSV, formatMoney, statusInfo, EVENT_STATUS, TIMINGS, detectPhase } from '../lib/utils';
+import { toPersianNum, toJalaliDate, toJalaliDateTime, parseDate, isOn, safeJson, exportToCSV, formatMoney, statusInfo, EVENT_STATUS, TIMINGS, detectPhase } from '../lib/utils';
 import { toast, confirmDialog, formDialog } from '../lib/ui';
 import { Icons } from '../components/Icons';
 import { EventTimer } from '../components/EventTimer';
@@ -139,7 +139,9 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
     const delegations = data.delegations || [];
 
     const subTotal = services.reduce((acc, curr) => acc + (Number(curr.frozen_price) || 0), 0);
-    const discount = Number(ev.discount) || 0;
+    // تخفیف بیشتر از جمع ردیف‌ها اثر نمی‌کند (سرور هم همین‌طور حساب می‌کند)
+    const discount = Math.min(Number(ev.discount) || 0, subTotal);
+    const discountCapped = Number(ev.discount) > subTotal;
     const taxPercent = Number(ev.tax_percent) || 0;
     const taxAmount = ((subTotal - discount) * taxPercent) / 100;
     const total = subTotal - discount + taxAmount;
@@ -285,17 +287,21 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
 
     // ---------- ویرایش اطلاعات پایه ----------
     const openEditModal = () => {
-        setEditForm({ title: ev.title, manager_id: ev.manager_id || '', venue_id: ev.venue_id || '', guest_count: ev.guest_count ?? '', start_date: ev.start_date ? ev.start_date.slice(0, 16).replace(' ', 'T') : '', end_date: ev.end_date ? ev.end_date.slice(0, 16).replace(' ', 'T') : '' });
+        setEditForm({ title: ev.title, event_type: ev.event_type || '', org_id: ev.org_id || '', contact_name: ev.contact_name || '', manager_id: ev.manager_id || '', venue_id: ev.venue_id || '', guest_count: ev.guest_count ?? '', start_date: ev.start_date ? ev.start_date.slice(0, 16).replace(' ', 'T') : '', end_date: ev.end_date ? ev.end_date.slice(0, 16).replace(' ', 'T') : '' });
         setEditModal(true);
     };
     const saveEditEvent = async () => {
         const s = parseDate(editForm.start_date), e = parseDate(editForm.end_date);
         if (s && e && e < s) return toast('تاریخ پایان رویداد نمی‌تواند قبل از تاریخ شروع باشد.', 'warning');
-        const body = { ...editForm, venue_id: editForm.venue_id || null, manager_id: editForm.manager_id || null };
+        const body = { ...editForm, title: editForm.title.trim(), org_id: editForm.org_id || null, venue_id: editForm.venue_id || null, manager_id: editForm.manager_id || null };
         if (!access.admin) delete body.manager_id;
         const res = await apiCall('update_event_details', body, 'اطلاعات رویداد ذخیره شد.');
-        if (res) setEditModal(false);
+        if (!res) return;
+        setEditModal(false);
+        if (res.kept_rows > 0) toast(`تعداد ${toPersianNum(res.kept_rows)} ردیف فاکتور قبلاً دستی تنظیم شده بود و با تعداد جدید مهمانان عوض نشد.`, 'info', 7000);
     };
+    const orgs = md?.organizations || [];
+    const contactNames = safeJson(orgs.find(o => o.id == editForm.org_id)?.contacts, []).filter(c => c && c.name);
 
     const st = statusInfo(ev.status);
     const numCls = 'glass w-full border-2 focus:border-indigo-500 p-2 rounded-lg font-semibold dark:text-white';
@@ -320,7 +326,9 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                         {delegations.length > 0 && <button type="button" onClick={() => onTabChange('team')} className="bg-red-500 text-white px-2.5 py-0.5 rounded-lg text-xs font-semibold">{toPersianNum(delegations.length)} درخواست واگذاری</button>}
                     </div>
                     <h1 className="text-2xl sm:text-3xl font-bold text-slate-800 dark:text-white">{toPersianNum(ev.title)}</h1>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">مدیر پروژه: {ev.manager_name ? toPersianNum(ev.manager_name) : 'مدیر کل'}{ev.client_approved_at && <span className="text-emerald-700 dark:text-emerald-400 font-semibold mr-2">· ✓ تایید کارفرما</span>}</p>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">مدیر پروژه: {ev.manager_name ? toPersianNum(ev.manager_name) : 'مدیر کل'}{ev.event_type && <span> · نوع رویداد: {toPersianNum(ev.event_type)}</span>}{ev.client_approved_at && (ev.approval_outdated
+                        ? <span className="text-amber-700 dark:text-amber-400 font-semibold mr-2">· ⚠ فاکتور پس از تایید کارفرما تغییر کرده</span>
+                        : <span className="text-emerald-700 dark:text-emerald-400 font-semibold mr-2">· ✓ تایید کارفرما</span>)}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                     {access.tasks && <button type="button" onClick={() => duplicateEvent(ev, false)} className="glass border px-3.5 py-2.5 rounded-xl font-semibold text-sm">کپی رویداد</button>}
@@ -513,6 +521,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                                 <span className="text-sm text-slate-300">تخفیف (تومان):</span>
                                 <span className="w-40"><CommitNumInput money label="تخفیف" value={ev.discount} onCommit={v => commitTotals({ discount: v })} className="w-full border p-2 rounded-lg text-sm text-white bg-white/10 border-white/20" dir="ltr" /></span>
                             </div>
+                            {discountCapped && <p className="text-xs text-amber-300 leading-relaxed">تخفیف ثبت‌شده از جمع ردیف‌ها بیشتر است؛ فقط <span dir="ltr">{formatMoney(discount)}</span> تومان آن اعمال شده است.</p>}
                             <div className="flex justify-between items-center gap-3">
                                 <span className="text-sm text-slate-300">مالیات (درصد):</span>
                                 <span className="w-20"><CommitNumInput label="درصد مالیات" value={ev.tax_percent} onCommit={v => commitTotals({ tax_percent: v })} className="w-full border p-2 rounded-lg text-center text-sm text-white bg-white/10 border-white/20" dir="ltr" /></span>
@@ -535,7 +544,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mt-5">
                     <PaymentsPanel eventId={eventId} payments={data.payments || []} fin={data.fin} canEdit={access.finance} reload={loadData} />
                     <FeesPanel eventId={eventId} fees={data.fees || []} tasks={tasks} staff={staff} fin={data.fin} canEdit={access.finance} reload={loadData} />
-                    {access.finance && <div className="lg:col-span-2"><PortalPanel ev={ev} reload={loadData} /></div>}
+                    {access.finance && <div className="lg:col-span-2"><PortalPanel ev={ev} fin={data.fin} reload={loadData} /></div>}
                 </div>
             )}
 
@@ -647,6 +656,28 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                                 <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5 block">عنوان رویداد</span>
                                 <input value={editForm.title || ''} onChange={e => setEditForm({ ...editForm, title: e.target.value })} className="glass-field w-full border-2 p-3 rounded-xl font-semibold" />
                             </label>
+                            <label className="block">
+                                <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5 block">نوع رویداد (اختیاری)</span>
+                                <input value={editForm.event_type || ''} maxLength={100} placeholder="مثلاً همایش، عروسی، افتتاحیه" onChange={e => setEditForm({ ...editForm, event_type: e.target.value })} className="glass-field w-full border-2 p-3 rounded-xl font-semibold" />
+                            </label>
+                            <label className="block">
+                                <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5 block">مشتری / سازمان</span>
+                                <select value={editForm.org_id} onChange={e => setEditForm({ ...editForm, org_id: e.target.value, contact_name: '' })} className="glass-field w-full border-2 p-3 rounded-xl font-semibold">
+                                    <option value="">(انتخاب نشده)</option>
+                                    {orgs.map(o => <option key={o.id} value={o.id}>{toPersianNum(o.name)}</option>)}
+                                    {ev.org_id && !orgs.some(o => o.id == ev.org_id) && <option value={ev.org_id}>{toPersianNum(ev.org_name)}</option>}
+                                </select>
+                            </label>
+                            {(contactNames.length > 0 || editForm.contact_name) && (
+                                <label className="block">
+                                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5 block">مدیر هماهنگی پروژه (نماینده کارفرما)</span>
+                                    <select value={editForm.contact_name} onChange={e => setEditForm({ ...editForm, contact_name: e.target.value })} className="glass-field w-full border-2 p-3 rounded-xl font-semibold">
+                                        <option value="">(انتخاب نماینده)</option>
+                                        {contactNames.map((c, i) => <option key={i} value={c.name}>{toPersianNum(c.name)}{c.phone ? ` - ${toPersianNum(c.phone)}` : ''}</option>)}
+                                        {editForm.contact_name && !contactNames.some(c => c.name === editForm.contact_name) && <option value={editForm.contact_name}>{toPersianNum(editForm.contact_name)}</option>}
+                                    </select>
+                                </label>
+                            )}
                             {access.admin && (
                                 <label className="block">
                                     <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5 block">مدیر پروژه</span>
@@ -659,6 +690,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab = 'operatio
                             <label className="block">
                                 <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5 block">تعداد مهمانان (در فاکتور اثر دارد)</span>
                                 <NumInput value={editForm.guest_count} onChange={v => setEditForm({ ...editForm, guest_count: v })} className="w-full border-2 dark:border-white/10 p-3 rounded-xl font-semibold focus:border-indigo-500 dark:text-white" dir="ltr" />
+                                <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block">تعداد ردیف‌های نفری فاکتور با آن عوض می‌شود، به‌جز ردیف‌هایی که تعدادشان را دستی تغییر داده‌اید.</span>
                             </label>
                             <label className="block">
                                 <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5 block">مکان برگزاری</span>

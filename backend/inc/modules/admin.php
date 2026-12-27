@@ -206,7 +206,7 @@ function backup_make(): string
     $fh = $gz ? gzopen($path, 'wb6') : fopen($path, 'wb');
     $w = fn($s) => $gz ? gzwrite($fh, $s) : fwrite($fh, $s);
     $pdo = db();
-    $w("-- EventMaster backup " . date('c') . "\nSET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n\n");
+    $w("-- EventMaster backup " . date('c') . "\nSET NAMES utf8mb4;\nSET time_zone = '" . db_time_offset() . "';\nSET FOREIGN_KEY_CHECKS=0;\n\n");
     foreach ($pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $table) {
         if (in_array($table, ['login_attempts'], true)) continue;
         $create = $pdo->query("SHOW CREATE TABLE `$table`")->fetch(PDO::FETCH_NUM)[1];

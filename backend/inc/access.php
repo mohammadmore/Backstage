@@ -111,7 +111,8 @@ function event_finance(int $eventId, ?array $ev = null): array
     $ev = $ev ?? q_one('SELECT discount, tax_percent FROM events WHERE id = ?', [$eventId]);
     $sub = (float)(q_val('SELECT COALESCE(SUM(frozen_price), 0) FROM event_services WHERE event_id = ?', [$eventId]) ?? 0);
     $tbd = (int)q_val('SELECT COUNT(*) FROM event_services WHERE event_id = ? AND frozen_price IS NULL', [$eventId]);
-    $discount = (float)($ev['discount'] ?? 0);
+    // تخفیف هیچ‌وقت بیشتر از جمع ردیف‌ها اثر نمی‌کند (مثلاً وقتی بعد از ثبت تخفیف، ردیفی حذف شده باشد)
+    $discount = min((float)($ev['discount'] ?? 0), $sub);
     $tax = (($sub - $discount) * (int)($ev['tax_percent'] ?? 0)) / 100;
     $total = round($sub - $discount + $tax);
     $paid = (float)(q_val('SELECT COALESCE(SUM(amount), 0) FROM payments WHERE event_id = ?', [$eventId]) ?? 0);
@@ -121,6 +122,25 @@ function event_finance(int $eventId, ?array $ev = null): array
         'paid' => $paid, 'remaining' => $total - $paid, 'fees' => $fees, 'profit' => $total - $fees, 'tbd' => $tbd,
         'pay_status' => $total <= 0 ? 'none' : ($paid >= $total ? ($paid > $total ? 'over' : 'settled') : ($paid > 0 ? 'partial' : 'unpaid')),
     ];
+}
+
+/** اثر انگشت فاکتور: با هر تغییر در شرح، تعداد، قیمت، تخفیف یا مالیات عوض می‌شود */
+function invoice_hash(int $eventId, array $ev): string
+{
+    $num = fn($v) => $v === null ? null : number_format((float)$v, 2, '.', '');
+    $rows = []; $sub = 0.0;
+    foreach (q_all('SELECT service_name, qty, unit_price, frozen_price FROM event_services WHERE event_id = ? ORDER BY id', [$eventId]) as $r) {
+        $rows[] = [(string)$r['service_name'], (int)$r['qty'], $num($r['unit_price']), $num($r['frozen_price'])];
+        $sub += (float)$r['frozen_price'];
+    }
+    return hash('sha256', jenc([$rows, $num(min((float)($ev['discount'] ?? 0), $sub)), (int)($ev['tax_percent'] ?? 0)]));
+}
+
+/** آیا فاکتور پس از تایید کارفرما تغییر کرده است؟ */
+function approval_outdated(int $eventId, array $ev): bool
+{
+    $h = (string)($ev['client_approved_hash'] ?? '');
+    return !empty($ev['client_approved_at']) && $h !== '' && !hash_equals($h, invoice_hash($eventId, $ev));
 }
 
 /** بازه زمانی رویداد برای بررسی تداخل (اگر پایان ندارد ۱۲ ساعت فرض می‌شود) */

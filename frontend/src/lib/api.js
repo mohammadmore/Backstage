@@ -4,6 +4,9 @@
 // - پاسخ 401 یعنی نشست منقضی شده: پنجره ورود مجدد باز می‌شود و داده‌های صفحه حفظ می‌شوند
 import { toast, busyStart, busyEnd } from './ui';
 
+// در این مرحله‌ها هنوز نشستی وجود ندارد؛ 401 یعنی «اطلاعات ورود اشتباه است» و پیامش باید نمایش داده شود
+const LOGIN_ACTIONS = ['login', 'login_2fa', 'setup_admin', 'me'];
+
 let unauthorizedHandler = null;
 export const setUnauthorizedHandler = (fn) => { unauthorizedHandler = fn; };
 
@@ -11,7 +14,7 @@ export const setUnauthorizedHandler = (fn) => { unauthorizedHandler = fn; };
  * @param {string} action نام وب‌سرویس
  * @param {object|null} body بدنه درخواست POST (null => GET)
  * @param {object} params پارامترهای کوئری اضافه برای GET
- * @param {{silent?: boolean}} opts silent: خطا نمایش داده نشود
+ * @param {{silent?: boolean, onError?: (status: number) => void}} opts silent: خطا نمایش داده نشود؛ onError: کد وضعیت خطای سرور
  * @returns {Promise<any|null>} در صورت خطا null برمی‌گرداند
  */
 export async function api(action, body = null, params = {}, opts = {}) {
@@ -34,12 +37,13 @@ export async function api(action, body = null, params = {}, opts = {}) {
   } finally {
     if (body) busyEnd();
   }
-  if (res.status === 401 && action !== 'login' && action !== 'me') {
+  if (res.status === 401 && !LOGIN_ACTIONS.includes(action)) {
     if (unauthorizedHandler) unauthorizedHandler();
     return null;
   }
   if (!res.ok || (data && data.error)) {
     if (!opts.silent) toast((data && data.error) || 'خطای ناشناخته', 'error');
+    if (opts.onError) opts.onError(res.status);
     return null;
   }
   return data;

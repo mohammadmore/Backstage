@@ -37,6 +37,52 @@ function LoginForm({ onSubmit, busy, username = '', lockUser = false }) {
     );
 }
 
+/** مرحله دوم ورود؛ هم در صفحه ورود و هم در پنجره ورود مجدد استفاده می‌شود */
+function TwofaForm({ onSubmit, onBack, busy }) {
+    return (
+        <form onSubmit={onSubmit} className="space-y-3">
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">کد ۶ رقمی برنامه احراز هویت گوشی (یا یکی از کدهای پشتیبان) را وارد کنید.</p>
+            <label className="sr-only" htmlFor="code-2fa">کد ورود دومرحله‌ای</label>
+            <input id="code-2fa" name="code" autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={12} className={`${inputCls} text-2xl tracking-[0.4em]`} dir="ltr" />
+            <button type="submit" disabled={busy} className="w-full btn-grad p-3.5 rounded-2xl font-bold text-lg disabled:opacity-60">تایید</button>
+            <button type="button" onClick={onBack} className="w-full text-sm text-slate-500 font-semibold py-2">بازگشت</button>
+        </form>
+    );
+}
+
+/** نصب تازه: ساخت اولین مدیر سیستم با کلیدی که در inc/config.php نوشته شده است */
+function SetupForm({ onDone }) {
+    const [f, setF] = useState({ setup_key: '', full_name: '', username: '', password: '', repeat: '' });
+    const [busy, setBusy] = useState(false);
+    const submit = async (e) => {
+        e.preventDefault();
+        if (f.password !== f.repeat) return toast('رمز عبور و تکرار آن یکسان نیستند.', 'warning');
+        const { repeat, ...body } = f;
+        setBusy(true);
+        const res = await api('setup_admin', body);
+        setBusy(false);
+        if (res && res.success) { toast('مدیر سیستم ساخته شد. حالا setup_key را در inc/config.php خالی کنید.', 'success', 8000); onDone(res); }
+    };
+    const field = (name, label, props = {}) => (
+        <label className="block text-right">
+            <span className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">{label}</span>
+            <input name={name} type="text" required value={f[name]} onChange={(e) => setF({ ...f, [name]: e.target.value })} className={inputCls} {...props} />
+        </label>
+    );
+    return (
+        <form onSubmit={submit} className="space-y-3">
+            <h2 className="font-bold text-lg text-slate-800 dark:text-white">راه‌اندازی اولیه</h2>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">هنوز هیچ مدیری ساخته نشده است. مقدار <b className="font-mono" dir="ltr">setup_key</b> را در فایل <b className="font-mono" dir="ltr">inc/config.php</b> تعیین کنید و همان را اینجا وارد کنید.</p>
+            {field('setup_key', 'کلید راه‌اندازی (setup_key)', { type: 'password', autoComplete: 'off', dir: 'ltr' })}
+            {field('full_name', 'نام و نام خانوادگی', { autoComplete: 'name', maxLength: 100 })}
+            {field('username', 'نام کاربری', { autoComplete: 'username', maxLength: 50, dir: 'ltr' })}
+            {field('password', 'رمز عبور (حداقل ۸ کاراکتر)', { type: 'password', autoComplete: 'new-password', dir: 'ltr' })}
+            {field('repeat', 'تکرار رمز عبور', { type: 'password', autoComplete: 'new-password', dir: 'ltr' })}
+            <button type="submit" disabled={busy} className="btn-grad w-full p-3.5 rounded-2xl font-bold text-lg disabled:opacity-60">{busy ? 'در حال ساخت...' : 'ساخت مدیر سیستم'}</button>
+        </form>
+    );
+}
+
 // =====================================
 // اجرای اصلی (App)
 // =====================================
@@ -53,6 +99,7 @@ export default function App() {
     const [sessionExpired, setSessionExpired] = useState(false);
     const [wizardOpen, setWizardOpen] = useState(false);
     const [twofaStep, setTwofaStep] = useState(false);
+    const [needsSetup, setNeedsSetup] = useState(false);
     const [showSecurity, setShowSecurity] = useState(false);
     const brand = useBranding();
     const wizardGuard = useRef(null);
@@ -62,7 +109,7 @@ export default function App() {
     // نشست منقضی: به‌جای خروج کامل، پنجره ورود مجدد روی همان صفحه باز می‌شود تا داده‌های فرم‌ها از بین نروند
     useEffect(() => {
         setUnauthorizedHandler(() => { if (userRef.current) setSessionExpired(true); });
-        api('me', null, {}, { silent: false }).then(res => { if (res && res.user) setUser(res.user); setBooting(false); });
+        api('me', null, {}, { silent: false }).then(res => { if (res && res.user) setUser(res.user); else if (res && res.needs_setup) setNeedsSetup(true); setBooting(false); });
     }, []);
 
     // «مدیر» در این فایل یعنی هر کاربر دفتری (مدیر کل، مدیر پروژه، حسابدار)؛ جزئیات دسترسی در perms
@@ -146,10 +193,13 @@ export default function App() {
     };
     const login2fa = async (e) => {
         e.preventDefault();
-        const code = e.target.code.value.trim();
-        if (!code) return;
+        if (loggingIn) return;
+        const input = e.target.code;
+        const code = input.value.trim();
+        if (!code) return toast('کد را وارد کنید.', 'warning');
         setLoggingIn(true);
-        const res = await api('login_2fa', { code });
+        // 410: مهلت ورود تمام شده، 429: تلاش بیش از حد => برگشت به مرحله نام کاربری و رمز
+        const res = await api('login_2fa', { code }, {}, { onError: (status) => { if (status === 410 || status === 429) setTwofaStep(false); else input.select(); } });
         setLoggingIn(false);
         if (res && res.success) { setTwofaStep(false); finishLogin(res); }
     };
@@ -177,15 +227,9 @@ export default function App() {
                     ? <img src={brand.system_logo} alt="" className="w-20 h-20 object-contain mx-auto mb-4 rounded-2xl" />
                     : <div className="w-16 h-16 text-indigo-600 dark:text-indigo-400 rounded-full flex items-center justify-center mx-auto mb-4 bg-grad-soft"><Icons.Tent /></div>}
                 <h1 className="text-3xl font-bold mb-7 text-grad">{toPersianNum(brand.system_name)}</h1>
-                {twofaStep ? (
-                    <form onSubmit={login2fa} className="space-y-3">
-                        <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">کد ۶ رقمی برنامه احراز هویت گوشی (یا یکی از کدهای پشتیبان) را وارد کنید.</p>
-                        <label className="sr-only" htmlFor="code-2fa">کد ورود دومرحله‌ای</label>
-                        <input id="code-2fa" name="code" autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={12} className={`${inputCls} text-2xl tracking-[0.4em]`} dir="ltr" />
-                        <button type="submit" disabled={loggingIn} className="w-full btn-grad p-3.5 rounded-2xl font-bold text-lg disabled:opacity-60">تایید</button>
-                        <button type="button" onClick={() => setTwofaStep(false)} className="w-full text-sm text-slate-500 font-semibold py-2">بازگشت</button>
-                    </form>
-                ) : <LoginForm onSubmit={login} busy={loggingIn} />}
+                {needsSetup ? <SetupForm onDone={(res) => { setNeedsSetup(false); finishLogin(res); }} />
+                    : twofaStep ? <TwofaForm onSubmit={login2fa} onBack={() => setTwofaStep(false)} busy={loggingIn} />
+                        : <LoginForm onSubmit={login} busy={loggingIn} />}
             </main>
         </div>
     );
@@ -203,7 +247,9 @@ export default function App() {
                     <div className="glass-strong grad-top p-7 rounded-3xl w-full max-w-sm text-center">
                         <h2 id="relogin-title" className="text-lg font-bold text-slate-800 dark:text-white mb-2">نشست شما منقضی شده است</h2>
                         <p className="text-sm text-slate-600 dark:text-slate-300 mb-5 leading-relaxed">برای ادامه دوباره وارد شوید. اطلاعات این صفحه حفظ می‌شود.</p>
-                        <LoginForm onSubmit={login} busy={loggingIn} username={user.username} lockUser />
+                        {twofaStep
+                            ? <TwofaForm onSubmit={login2fa} onBack={() => setTwofaStep(false)} busy={loggingIn} />
+                            : <LoginForm onSubmit={login} busy={loggingIn} username={user.username} lockUser />}
                         <button type="button" onClick={logout} className="w-full mt-2 py-2 text-sm text-slate-500 dark:text-slate-400 font-semibold">خروج کامل</button>
                     </div>
                 </div>

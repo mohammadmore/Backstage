@@ -86,7 +86,7 @@ export function FeesPanel({ eventId, fees, tasks, staff, fin, canEdit, reload })
                 {fees.map(f => (
                     <li key={f.id} className="glass-soft border rounded-xl p-3 flex flex-wrap items-center gap-3 text-sm">
                         <span className="flex-1 min-w-[8rem] text-slate-800 dark:text-slate-100 font-semibold">{toPersianNum(f.full_name)}</span>
-                        <span className="w-40">{canEdit ? <CommitNumInput money label={`دستمزد ${f.full_name}`} value={f.amount} onCommit={v => setFee(f.user_id, v || 0)} className="w-full glass-field border-2 p-2 rounded-lg" dir="ltr" /> : <b dir="ltr">{formatMoney(f.amount)}</b>}</span>
+                        <span className="w-40">{canEdit && !f.paid_at && !isOn(f.staff_deleted) ? <CommitNumInput money label={`دستمزد ${f.full_name}`} value={f.amount} onCommit={v => setFee(f.user_id, v || 0)} className="w-full glass-field border-2 p-2 rounded-lg" dir="ltr" /> : <b dir="ltr" title={canEdit && f.paid_at ? 'برای تغییر مبلغ، ابتدا تسویه را لغو کنید' : undefined}>{formatMoney(f.amount)}</b>}</span>
                         {canEdit
                             ? <button type="button" onClick={() => paid(f)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${f.paid_at ? 'bg-emerald-600 text-white border-transparent' : 'glass'}`}>{f.paid_at ? `✓ تسویه ${toJalaliDate(f.paid_at)}` : 'تسویه نشده'}</button>
                             : <span className="text-xs">{f.paid_at ? '✓ تسویه' : 'تسویه نشده'}</span>}
@@ -106,7 +106,7 @@ export function FeesPanel({ eventId, fees, tasks, staff, fin, canEdit, reload })
 // ---------------------------------------------------------------
 // پورتال کارفرما
 // ---------------------------------------------------------------
-export function PortalPanel({ ev, reload }) {
+export function PortalPanel({ ev, fin, reload }) {
     const link = ev.portal_token ? `${location.origin}${location.pathname}#/portal/${ev.portal_token}` : '';
     const enable = async (regenerate = false) => {
         if (regenerate && !(await confirmDialog({ title: 'ساخت لینک جدید', message: 'لینک قبلی باطل می‌شود و کارفرما دیگر نمی‌تواند با آن وارد شود. ادامه می‌دهید؟', confirmText: 'ساخت لینک جدید' }))) return;
@@ -118,7 +118,13 @@ export function PortalPanel({ ev, reload }) {
         <section className={card} aria-labelledby="portal-h">
             <h2 id="portal-h" className="font-bold text-lg text-slate-800 dark:text-white mb-1">پورتال کارفرما</h2>
             <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">لینک امن و فقط‌خواندنی: پیش‌فاکتور، پرداخت‌ها و پیشرفت کار، با امکان تایید آنلاین. اطلاعات تیم نمایش داده نمی‌شود.</p>
-            {ev.client_approved_at && <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-3">✓ تایید کارفرما: {ev.client_approved_name} — {toJalaliDate(ev.client_approved_at)}{ev.client_note ? ` («${ev.client_note}»)` : ''}</p>}
+            {ev.client_approved_at && (
+                <div className={`text-sm mb-3 ${ev.approval_outdated ? 'glass-soft border border-amber-300 dark:border-amber-700 rounded-xl p-3 text-amber-800 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                    <p className="font-semibold">{ev.approval_outdated ? '⚠ فاکتور پس از تایید کارفرما تغییر کرده است.' : '✓ تایید کارفرما:'} {ev.client_approved_name} — {toJalaliDate(ev.client_approved_at)}{ev.client_note ? ` («${ev.client_note}»)` : ''}</p>
+                    {(ev.client_approved_total !== null || ev.approval_outdated) && <p className="mt-1">مبلغ تاییدشده: {ev.client_approved_total !== null ? <><span dir="ltr">{formatMoney(ev.client_approved_total)}</span> تومان</> : 'ثبت نشده'}{ev.approval_outdated && <> · مبلغ فعلی: <span dir="ltr">{formatMoney(fin.total)}</span> تومان</>}</p>}
+                    {ev.approval_outdated && <p className="mt-1">کارفرما می‌تواند نسخه جدید را از همین لینک پورتال دوباره تایید کند.</p>}
+                </div>
+            )}
             {link ? (
                 <>
                     <input readOnly value={link} onFocus={e => e.target.select()} aria-label="لینک پورتال" className="w-full glass-field border-2 p-2.5 rounded-xl text-xs mb-3" dir="ltr" />

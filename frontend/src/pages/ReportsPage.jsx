@@ -2,13 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { SlideGroup } from '../lib/motion';
 import { api } from '../lib/api';
 import { toast, confirmDialog } from '../lib/ui';
-import { toPersianNum, formatMoney, g2j, JALALI_MONTHS, EVENT_STATUS, exportToCSV, ymd, toJalaliDate } from '../lib/utils';
+import { toPersianNum, formatMoney, g2j, j2g, JALALI_MONTHS, EVENT_STATUS, exportToCSV, ymd, toJalaliDate } from '../lib/utils';
 import { navigate } from '../lib/router';
 import JalaliDatePicker from '../components/JalaliDatePicker';
 import { RatingBadge } from '../components/Stars';
 import { Icons } from '../components/Icons';
 
-const monthLabel = (ym) => { const [y, m] = ym.split('-').map(Number); const [jy, jm] = g2j(y, m, 15); return `${JALALI_MONTHS[jm - 1]} ${toPersianNum(String(jy).slice(2))}`; };
+/** سرور ماه را شمسی می‌فرستد: «1406-01» => «فروردین ۰۶» */
+const monthLabel = (ym) => { const [jy, jm] = ym.split('-'); return `${JALALI_MONTHS[Number(jm) - 1]} ${toPersianNum(jy.slice(2))}`; };
 const short = (n) => { n = Number(n) || 0; if (n >= 1e9) return toPersianNum((n / 1e9).toFixed(1)) + ' میلیارد'; if (n >= 1e6) return toPersianNum((n / 1e6).toFixed(1)) + ' میلیون'; return formatMoney(n); };
 
 function Tile({ label, value, sub, tone }) {
@@ -79,7 +80,10 @@ function BarList({ title, rows, value, label, extra }) {
 
 export default function ReportsPage({ user }) {
     const today = new Date();
-    const yearAgo = new Date(today.getFullYear(), today.getMonth() - 11, 1);
+    // از اول ماه شمسیِ ۱۱ ماه پیش، تا ستون اول نمودار یک ماه کامل باشد
+    const [jy, jm] = g2j(today.getFullYear(), today.getMonth() + 1, today.getDate());
+    const [gy, gm, gd] = jm > 11 ? j2g(jy, 1, 1) : j2g(jy - 1, jm + 1, 1);
+    const yearAgo = new Date(gy, gm - 1, gd);
     // رویدادهای قراردادشده آینده هم در بازه پیش‌فرض دیده شوند (تا ۶ ماه بعد)
     const ahead = new Date(today.getFullYear(), today.getMonth() + 6, today.getDate());
     const [range, setRange] = useState({ from: ymd(yearAgo) + 'T00:00', to: ymd(ahead) + 'T00:00' });

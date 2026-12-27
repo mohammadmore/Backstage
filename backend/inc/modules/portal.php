@@ -65,7 +65,9 @@ function h_portal_view(array $in): array
             'org_name' => $ev['org_name'], 'org_logo' => $ev['org_logo'], 'venue_name' => $ev['venue_name'], 'venue_address' => $ev['venue_address'],
             'contact_name' => $ev['contact_name'], 'discount' => $ev['discount'], 'tax_percent' => $ev['tax_percent'],
             'client_approved_at' => $ev['client_approved_at'], 'client_approved_name' => $ev['client_approved_name'], 'client_note' => $ev['client_note'],
+            'client_approved_total' => $ev['client_approved_total'], 'approval_outdated' => approval_outdated($id, $ev),
         ],
+        'invoice_hash' => invoice_hash($id, $ev),
         'services' => q_all('SELECT service_name, cost_type, qty, unit_price, frozen_price FROM event_services WHERE event_id = ? ORDER BY id', [$id]),
         'payments' => q_all('SELECT amount, paid_at, method FROM payments WHERE event_id = ? ORDER BY paid_at', [$id]),
         'fin' => ['subtotal' => $fin['subtotal'], 'discount' => $fin['discount'], 'tax' => $fin['tax'], 'total' => $fin['total'], 'paid' => $fin['paid'], 'remaining' => $fin['remaining'], 'tbd' => $fin['tbd']],
@@ -76,12 +78,23 @@ function h_portal_view(array $in): array
 function h_portal_approve(array $in): array
 {
     $ev = portal_event_or_fail($in['token'] ?? '');
-    if ($ev['client_approved_at']) throw new ApiError('این پیش‌فاکتور قبلاً تایید شده است.');
+    $id = (int)$ev['id'];
     $name = in_str($in, 'name', 100, true, 'نام تاییدکننده');
     $note = in_str($in, 'note', 1000, false, 'توضیحات');
-    q('UPDATE events SET client_approved_at = NOW(), client_approved_name = ?, client_note = ? WHERE id = ?', [$name, $note ?: null, $ev['id']]);
-    q('INSERT INTO event_logs (event_id, user_name, action) VALUES (?, ?, ?)', [$ev['id'], 'کارفرما: ' . $name, 'پیش‌فاکتور از طریق پورتال کارفرما تایید شد.' . ($note ? " توضیح: $note" : '')]);
-    $msg = "کارفرما ({$name}) پیش‌فاکتور رویداد «{$ev['title']}» را تایید کرد.";
-    notify_event_managers((int)$ev['id'], $msg, 'success', (int)$ev['id'], 'portal');
+    $pdo = db();
+    $pdo->beginTransaction();
+    $ev = q_one('SELECT * FROM events WHERE id = ? FOR UPDATE', [$id]);
+    $hash = invoice_hash($id, $ev);
+    $total = event_finance($id, $ev)['total'];
+    $again = !empty($ev['client_approved_at']);
+    if ($again && !approval_outdated($id, $ev)) throw new ApiError('این پیش‌فاکتور قبلاً تایید شده است.');
+    // فقط همان نسخه‌ای تایید می‌شود که کارفرما روی صفحه دیده است
+    $seen = is_string($in['invoice_hash'] ?? null) ? $in['invoice_hash'] : '';
+    if ($seen !== '' && !hash_equals($hash, $seen)) throw new ApiError('پیش‌فاکتور در همین فاصله تغییر کرده است. نسخه جدید را ببینید و دوباره تایید کنید.', 409);
+    q('UPDATE events SET client_approved_at = NOW(), client_approved_name = ?, client_note = ?, client_approved_total = ?, client_approved_hash = ? WHERE id = ?', [$name, $note ?: null, $total, $hash, $id]);
+    $what = ($again ? 'نسخه جدید پیش‌فاکتور' : 'پیش‌فاکتور') . ' به مبلغ ' . number_format($total) . ' تومان';
+    q('INSERT INTO event_logs (event_id, user_name, action) VALUES (?, ?, ?)', [$id, 'کارفرما: ' . $name, "{$what} از طریق پورتال کارفرما تایید شد." . ($note ? " توضیح: $note" : '')]);
+    notify_event_managers($id, "کارفرما ({$name}) {$what} برای رویداد «{$ev['title']}» را تایید کرد.", 'success', $id, 'portal');
+    $pdo->commit();
     return ['success' => true];
 }

@@ -61,9 +61,16 @@ function app_config(): array
             'session_lifetime' => 12 * 3600,
             'force_https' => true,
             'storage_dir' => '',
+            'setup_key' => '',
         ];
     }
     return $cfg;
+}
+
+/** اختلاف ساعت منطقه زمانی برنامه با UTC، مثل +03:30 */
+function db_time_offset(): string
+{
+    return (new DateTime('now', new DateTimeZone((string)app_config()['timezone'])))->format('P');
 }
 
 function db(): PDO
@@ -87,6 +94,9 @@ function db(): PDO
             error_log('DB connection failed: ' . $e->getMessage());
             throw new ApiError('اتصال به دیتابیس برقرار نشد.', 500);
         }
+        // ساعت دیتابیس با ساعت برنامه یکی می‌شود؛ وگرنه NOW() روی هاستی با ساعت دیگر چند ساعت خطا دارد
+        try { $pdo->exec("SET time_zone = '" . db_time_offset() . "'"); }
+        catch (Throwable $e) { error_log('DB time zone not set: ' . $e->getMessage()); }
     }
     return $pdo;
 }
@@ -324,6 +334,9 @@ function twofa_required_for(string $role): bool
 {
     return twofa_mode() === 'required_office' && is_office_role($role);
 }
+
+// سقف کد اشتباه ورود دومرحله‌ای برای هر حساب در ۱۵ دقیقه
+const TWOFA_MAX_TRIES = 5;
 
 // ---------------------------------------------------------------
 // سیاست رمز عبور
