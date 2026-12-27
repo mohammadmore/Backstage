@@ -119,8 +119,11 @@ function recompute_due_dates(int $eventId, ?string $oldStart, ?string $oldEnd): 
         if (is_int($v)) continue;
         // حالت بدون پایان هم پیش‌فرض حساب می‌شود: وظیفه‌ای که پیش از معلوم شدن پایان ساخته شده است
         $was = array_values(array_unique([default_due_offset($timing, $oldStart, $oldEnd), default_due_offset($timing, $oldStart, null)]));
-        q('UPDATE event_tasks SET due_offset_min = ? WHERE event_id = ? AND timing_tag = ? AND due_offset_min IN (' . implode(',', $was) . ')', [default_due_offset($timing, $start, $ev['end_date'] ?? null), $eventId, $timing]);
+        q('UPDATE event_tasks SET due_offset_min = ? WHERE event_id = ? AND timing_tag = ? AND due_from_end = 0 AND due_offset_min IN (' . implode(',', $was) . ')', [default_due_offset($timing, $start, $ev['end_date'] ?? null), $eventId, $timing]);
     }
+    // موعدی که در سرویس «نسبت به پایان» تعریف شده، به اندازه تغییر طول رویداد جابجا می‌شود
+    $delta = event_length_min($start, $ev['end_date'] ?? null) - event_length_min($oldStart, $oldEnd);
+    if ($delta !== 0) q('UPDATE event_tasks SET due_offset_min = due_offset_min + ? WHERE event_id = ? AND due_from_end = 1 AND due_offset_min IS NOT NULL', [$delta, $eventId]);
     if ($start) {
         q('UPDATE event_tasks SET due_at = DATE_ADD(?, INTERVAL due_offset_min MINUTE) WHERE event_id = ? AND due_offset_min IS NOT NULL', [$start, $eventId]);
     } else {

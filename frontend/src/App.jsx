@@ -320,7 +320,7 @@ export default function App() {
                 {view === 'CHECKIN' && sub && <CheckinPage eventId={Number(sub)} onBack={() => window.history.back()} />}
                 {view === 'EVENTS' && !detailId && <EventDashboard user={user} refreshKey={eventsKey} onOpen={(id) => navigate(`events/${id}`)} onNewEvent={() => navigate('events/new')} />}
                 {view === 'EVENTS' && detailId && <EventDetail key={detailId} eventId={detailId} md={md} user={user} tab={detailTab} onTabChange={(t) => navigate(`events/${detailId}/${t}`, { replace: true })} onBack={() => navigate('events')} />}
-                {view === 'MASTER' && <div className="mt-6"><MasterData md={md} reload={loadMd} tab={masterTab} onTabChange={(t) => navigate(`master/${t}`, { replace: true })} /></div>}
+                {view === 'MASTER' && <div className="mt-6"><MasterData md={md} user={user} reload={loadMd} tab={masterTab} onTabChange={(t) => navigate(`master/${t}`, { replace: true })} /></div>}
             </main>
             <Fade show={wizardOpen}>{() => <EventCreate md={md} user={user} registerGuard={(fn) => { wizardGuard.current = fn; }} onClose={closeWizard} onDone={() => { wizardGuard.current = null; setWizardOpen(false); setEventsKey(k => k + 1); navigate('events', { replace: true }); }} />}</Fade>
             {overlays}

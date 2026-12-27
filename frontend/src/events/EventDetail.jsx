@@ -7,10 +7,11 @@ import { toPersianNum, toJalaliDate, toJalaliDateTime, parseDate, isOn, safeJson
 import { toast, confirmDialog, formDialog } from '../lib/ui';
 import { Icons } from '../components/Icons';
 import { EventTimer } from '../components/EventTimer';
+import AddServiceModal from './AddServiceModal';
 import VenueAddress from '../components/VenueAddress';
 import JalaliDatePicker, { hasPartialDate } from '../components/JalaliDatePicker';
 import { NumInput, CommitNumInput } from '../components/NumInput';
-import { isOverdue, dueLabel, ROLE_LABELS } from '../lib/utils';
+import { serviceUnit, needsQty, isOverdue, dueLabel, ROLE_LABELS } from '../lib/utils';
 import GuestsTab from './GuestsTab';
 import ExtrasPanel, { TaskExtrasModal } from '../components/ExtrasPanel';
 import { PaymentsPanel, FeesPanel, PortalPanel, RatingsPanel, duplicateEvent } from './EventExtras';
@@ -66,7 +67,7 @@ function InvoicePrint({ ev, services, totals }) {
                         <tr key={s.id}>
                             <td style={td}>{toPersianNum(i + 1)}</td>
                             <td style={td}>{toPersianNum(s.service_name)}</td>
-                            <td style={td}>{toPersianNum(s.qty)}</td>
+                            <td style={td}>{toPersianNum(s.qty)}{needsQty(s) && ` ${serviceUnit(s)}`}</td>
                             <td style={td}>{s.unit_price !== null ? formatMoney(s.unit_price) : 'TBD'}</td>
                             <td style={td}>{s.frozen_price !== null ? formatMoney(s.frozen_price) : 'TBD'}</td>
                         </tr>
@@ -99,6 +100,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
     const [qrNew, setQrNew] = useState('');
     const [busy, setBusy] = useState(false);
     const [extrasTask, setExtrasTask] = useState(null);
+    const [addSvc, setAddSvc] = useState(false);
     const staff = md?.staff || [];
     const assignable = staff.filter(s => ['staff', 'manager'].includes(s.role || 'staff'));
 
@@ -167,6 +169,15 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
     const noTimingTasks = tasks.filter(t => !TIMINGS.includes(t.timing_tag));
     if (noTimingTasks.length > 0) { kanbanCols.push('سایر زمان‌ها'); tasksByTiming['سایر زمان‌ها'] = noTimingTasks; }
     const currentPhase = detectPhase(ev);
+    // وظایف هر فاز زیر نام سرویسشان می‌آیند؛ کارهای بدون سرویس آخر فهرست‌اند
+    const svcOrder = new Map(services.map((s, i) => [s.id, i]));
+    const svcName = (t) => svcOrder.has(t.event_service_id) ? services[svcOrder.get(t.event_service_id)].service_name : '';
+    const phaseTasks = [...(tasksByTiming[activePhase] || [])].sort((a, b) => (svcOrder.get(a.event_service_id) ?? 1e9) - (svcOrder.get(b.event_service_id) ?? 1e9) || a.id - b.id);
+    const grouped = phaseTasks.some(svcName);
+    const addService = async (body) => {
+        const r = await apiCall('add_event_service', body);
+        if (r) { setAddSvc(false); toast(`سرویس با ${toPersianNum(r.tasks)} وظیفه اضافه شد.`); }
+    };
 
     const rolesNeeded = Array.from(new Set(tasks.map(t => t.role_tag).filter(Boolean)));
     const assignedIds = Array.from(new Set(tasks.filter(t => !isOn(t.is_done)).map(t => t.assignee_id).filter(Boolean)));
@@ -244,9 +255,16 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
         if (v) apiCall('update_finance_item', { service_id: s.id, qty: s.qty, unit_price: s.unit_price, service_name: v.service_name }, 'ردیف ویرایش شد.');
     };
     const deleteRow = async (s) => {
-        if (await confirmDialog({ title: 'حذف ردیف فاکتور', message: `ردیف «${s.service_name}» از فاکتور حذف شود؟`, confirmText: 'حذف', danger: true })) {
-            apiCall('delete_finance_item', { service_id: s.id }, 'ردیف حذف شد.');
+        const open = tasks.filter(t => t.event_service_id === s.id && !isOn(t.is_done)).length;
+        const message = `ردیف «${s.service_name}» از فاکتور حذف شود؟`;
+        if (!open || !access.tasks) {
+            if (await confirmDialog({ title: 'حذف ردیف فاکتور', message, confirmText: 'حذف', danger: true })) apiCall('delete_finance_item', { service_id: s.id }, 'ردیف حذف شد.');
+            return;
         }
+        const v = await formDialog({ title: 'حذف ردیف فاکتور', message, fields: [{ name: 'delete_tasks', label: 'وظایف این سرویس', type: 'checkbox', value: true, hint: toPersianNum(`${open} وظیفه انجام‌نشده هم حذف شود (کارهای دارای فایل یا یادداشت می‌مانند)`) }], confirmText: 'حذف', danger: true });
+        if (!v) return;
+        const r = await apiCall('delete_finance_item', { service_id: s.id, delete_tasks: !!v.delete_tasks });
+        if (r) toast(r.tasks_deleted ? `ردیف و ${toPersianNum(r.tasks_deleted)} وظیفه حذف شد.` : 'ردیف حذف شد.');
     };
     const commitRow = async (s, patch) => !!(await apiCall('update_finance_item', { service_id: s.id, qty: s.qty, unit_price: s.unit_price, ...patch }));
     const commitTotals = async (patch) => !!(await apiCall('update_finance_totals', { discount: ev.discount, tax_percent: ev.tax_percent, deposit: ev.deposit, ...patch }));
@@ -411,17 +429,21 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
                     <div className="glass-soft border-2 border-violet-200/60 dark:border-white/10 rounded-3xl p-3 sm:p-6 min-h-[40vh]">
                         <div className="flex justify-between items-center mb-4 gap-3">
                             <h2 className="text-lg sm:text-xl font-bold text-slate-800 dark:text-white">تسک‌های فاز: <span className="text-indigo-600 dark:text-indigo-400">{activePhase}</span></h2>
-                            <button type="button" disabled={!access.tasks} onClick={addQuickTask} className="text-indigo-700 dark:text-indigo-300 font-semibold px-4 py-2 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 whitespace-nowrap bg-grad-soft">+ تسک آزاد</button>
+                            <div className="flex flex-wrap justify-end gap-2"><button type="button" disabled={!access.tasks} onClick={addQuickTask} className="text-indigo-700 dark:text-indigo-300 font-semibold px-4 py-2 rounded-xl hover:bg-white/60 dark:hover:bg-white/10 whitespace-nowrap bg-grad-soft">+ تسک آزاد</button>
+                            {access.tasks && access.finance && <button type="button" onClick={() => setAddSvc(true)} className="btn-grad font-semibold px-4 py-2 rounded-xl whitespace-nowrap">+ سرویس</button>}</div>
                         </div>
 
                         <ul key={activePhase} className="space-y-3 fade-in">
-                            {(tasksByTiming[activePhase] || []).length === 0 && <li className="text-center py-10 text-slate-500">هیچ وظیفه‌ای در این فاز ثبت نشده است.</li>}
-                            {(tasksByTiming[activePhase] || []).map(t => {
+                            {phaseTasks.length === 0 && <li className="text-center py-10 text-slate-500">هیچ وظیفه‌ای در این فاز ثبت نشده است.</li>}
+                            {phaseTasks.map((t, ti) => {
                                 const locked = isLocked(t);
                                 const done = isOn(t.is_done);
                                 const hasIssue = isOn(t.has_issue);
+                                const head = grouped && (ti === 0 || svcName(phaseTasks[ti - 1]) !== svcName(t));
                                 return (
-                                    <li key={t.id} className={`p-4 rounded-2xl border-2 flex flex-col md:flex-row justify-between md:items-center gap-3 ${locked ? 'glass-soft gray-chain-locked' : hasIssue ? 'bg-red-50 dark:bg-red-900/20 border-red-300' : done ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-900' : 'glass hover:border-indigo-300'}`}>
+                                    <React.Fragment key={t.id}>
+                                    {head && <li className={`text-sm font-bold text-slate-600 dark:text-slate-300 px-1 ${ti ? 'pt-4' : ''}`}>{toPersianNum(svcName(t)) || 'کارهای آزاد'}</li>}
+                                    <li className={`p-4 rounded-2xl border-2 flex flex-col md:flex-row justify-between md:items-center gap-3 ${locked ? 'glass-soft gray-chain-locked' : hasIssue ? 'bg-red-50 dark:bg-red-900/20 border-red-300' : done ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-900' : 'glass hover:border-indigo-300'}`}>
                                         <div className="flex items-start gap-3 min-w-0">
                                             <button type="button" disabled={locked || busy || isTpl} aria-pressed={done} aria-label={done ? `برگرداندن «${t.title}» به انجام‌نشده` : `علامت انجام‌شده برای «${t.title}»`} title={locked ? 'قفل: پیش‌نیاز انجام نشده' : ''} onClick={() => toggleDone(t)} className={`w-11 h-11 shrink-0 rounded-xl border-2 flex items-center justify-center transition-colors disabled:cursor-not-allowed ${done ? 'bg-green-500 border-green-500 text-white' : locked ? 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-white/10 text-slate-500' : 'glass text-slate-300 dark:text-slate-500 hover:border-green-500 hover:text-green-500'}`}>{locked ? <Icons.Lock /> : <Icons.Check />}</button>
                                             <div className="min-w-0">
@@ -451,6 +473,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
                                             </>}
                                         </div>
                                     </li>
+                                    </React.Fragment>
                                 );
                             })}
                         </ul>
@@ -483,7 +506,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
                                     {services.map((s, idx) => (
                                         <tr key={s.id} className="border-b border-violet-200/60 dark:border-white/10">
                                             <td className="p-3 text-slate-500 text-center">{toPersianNum(idx + 1)}</td>
-                                            <td className="p-3 font-semibold text-slate-800 dark:text-slate-100 leading-relaxed">{toPersianNum(s.service_name)} <span className="text-[11px] font-normal bg-slate-200 dark:bg-slate-600 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 rounded mr-1">{s.cost_type === 'individual' ? 'نفری' : 'ثابت'}</span></td>
+                                            <td className="p-3 font-semibold text-slate-800 dark:text-slate-100 leading-relaxed">{toPersianNum(s.service_name)} <span className="text-[11px] font-normal bg-slate-200 dark:bg-slate-600 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 rounded mr-1">{serviceUnit(s)}</span></td>
                                             <td className="p-3"><CommitNumInput label={`تعداد ${s.service_name}`} value={s.qty} onCommit={v => commitRow(s, { qty: v === '' ? 0 : v })} className={`${numCls} text-center`} /></td>
                                             <td className="p-3"><CommitNumInput money label={`فی ${s.service_name}`} value={s.unit_price} onCommit={v => commitRow(s, { unit_price: v })} placeholder="TBD" className={numCls} dir="ltr" /></td>
                                             <td className="p-3 font-bold text-indigo-700 dark:text-indigo-400" dir="ltr">{s.frozen_price !== null && s.frozen_price !== undefined ? formatMoney(s.frozen_price) : 'TBD'}</td>
@@ -502,7 +525,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
                         {services.map((s, idx) => (
                             <li key={s.id} className="border border-violet-200/60 dark:border-white/10 rounded-2xl p-3.5">
                                 <div className="flex justify-between items-start gap-2 mb-3">
-                                    <div className="font-semibold text-slate-800 dark:text-slate-100 leading-relaxed text-sm">{toPersianNum(idx + 1)}. {toPersianNum(s.service_name)} <span className="text-[11px] font-normal bg-slate-200 dark:bg-slate-600 text-slate-600 dark:text-slate-300 px-1.5 rounded">{s.cost_type === 'individual' ? 'نفری' : 'ثابت'}</span></div>
+                                    <div className="font-semibold text-slate-800 dark:text-slate-100 leading-relaxed text-sm">{toPersianNum(idx + 1)}. {toPersianNum(s.service_name)} <span className="text-[11px] font-normal bg-slate-200 dark:bg-slate-600 text-slate-600 dark:text-slate-300 px-1.5 rounded">{serviceUnit(s)}</span></div>
                                     <div className="flex shrink-0">
                                         <button type="button" onClick={() => renameRow(s)} className={iconBtn} aria-label={`ویرایش شرح ${s.service_name}`}><Icons.Edit /></button>
                                         <button type="button" onClick={() => deleteRow(s)} className={`${iconBtn} text-red-500`} aria-label={`حذف ${s.service_name}`}><Icons.Trash /></button>
@@ -519,11 +542,12 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="flex flex-col sm:flex-row md:flex-col lg:flex-row gap-2 h-fit">
+                            {access.tasks && access.finance && <button type="button" onClick={() => setAddSvc(true)} className="btn-grad font-semibold px-4 py-3 rounded-xl">+ سرویس با وظایف</button>}
                             <button type="button" onClick={addAdhocService} className="text-indigo-700 dark:text-indigo-300 font-semibold px-4 py-3 rounded-xl hover:bg-white/60 border border-indigo-200 dark:border-indigo-800 border-dashed bg-grad-soft">+ افزودن ردیف</button>
                             <button type="button" onClick={() => window.print()} className="glass-soft text-slate-700 dark:text-slate-200 font-semibold px-4 py-3 rounded-xl hover:bg-white/60 border inline-flex items-center justify-center gap-2"><Icons.Printer /> چاپ / PDF</button>
                             <button type="button" onClick={() => exportToCSV(services, `Invoice_${eventId}`, [
                                 { key: 'service_name', label: 'شرح خدمات' },
-                                { key: 'cost_type', label: 'نوع', value: s => s.cost_type === 'individual' ? 'نفری' : 'ثابت' },
+                                { key: 'cost_type', label: 'نوع', value: s => serviceUnit(s) },
                                 { key: 'qty', label: 'تعداد' },
                                 { key: 'unit_price', label: 'فی (تومان)' },
                                 { key: 'frozen_price', label: 'مبلغ کل (تومان)' },
@@ -661,6 +685,8 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
                     </ol>
                 </div>
             )}
+
+            <Fade show={addSvc}>{() => <AddServiceModal md={md} busy={busy} existing={services} onAdd={addService} onClose={() => setAddSvc(false)} />}</Fade>
 
             <Fade show={editModal}>{() => (
                 <div className="fixed inset-0 z-[200] glass-overlay flex justify-center items-end sm:items-center sm:p-6 fade-in" role="dialog" aria-modal="true" aria-labelledby="edit-ev-title">

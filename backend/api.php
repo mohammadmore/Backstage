@@ -55,6 +55,7 @@ $ROUTES = [
 
     'update_finance_item' => ['h_update_finance_item', 'office', 'POST'],
     'update_finance_totals'=> ['h_update_finance_totals', 'office', 'POST'],
+    'add_event_service'   => ['h_add_event_service', 'office', 'POST'],
     'add_adhoc_service'   => ['h_add_adhoc_service', 'office', 'POST'],
 
     'request_delegation'  => ['h_request_delegation', 'user', 'POST'],
@@ -543,9 +544,12 @@ function save_master_item(string $type, array $in, ?int $id): array
         if ($catId !== null && !q_val('SELECT id FROM categories WHERE id = ?', [$catId])) throw new ApiError('دسته‌بندی انتخاب‌شده وجود ندارد.');
         $costType = ($in['cost_type'] ?? '') === 'individual' ? 'individual' : 'cumulative';
         $packages = sanitize_packages($in['packages'] ?? []);
-        $vals = [$name, $catId, $costType, jenc($packages)];
-        if ($id) q('UPDATE services SET name = ?, category_id = ?, cost_type = ?, packages = ? WHERE id = ?', [...$vals, $id]);
-        else { q('INSERT INTO services (name, category_id, cost_type, packages, sort_order) VALUES (?, ?, ?, ?, ?)', [...$vals, next_sort($table)]); $id = (int)db()->lastInsertId(); }
+        $unit = $costType === 'individual' ? GUEST_UNIT : (string)($in['unit'] ?? FIXED_UNIT);
+        if ($costType !== 'individual' && !in_array($unit, SERVICE_UNITS, true)) throw new ApiError('واحد سرویس معتبر نیست.');
+        $tags = array_values(array_intersect(array_keys(SERVICE_TAGS), in_str_list($in, 'tags')));
+        $vals = [$name, $catId, $costType, jenc($packages), $unit, jenc($tags), in_str($in, 'description', 500, false, 'شرح سرویس'), in_bool($in, 'is_default') ? 1 : 0];
+        if ($id) q('UPDATE services SET name = ?, category_id = ?, cost_type = ?, packages = ?, unit = ?, tags = ?, description = ?, is_default = ? WHERE id = ?', [...$vals, $id]);
+        else { q('INSERT INTO services (name, category_id, cost_type, packages, unit, tags, description, is_default, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [...$vals, next_sort($table)]); $id = (int)db()->lastInsertId(); }
     }
 
     return ['success' => true, 'id' => $id];
@@ -558,7 +562,7 @@ function sanitize_packages($raw, bool $strict = true): array
     $out = [];
     foreach ($raw as $p) {
         // در حالت غیرسخت‌گیرانه اندیس‌ها حفظ می‌شوند تا با اندیس انتخاب‌شده در فرانت یکی باشند
-        if (!is_array($p)) { if (!$strict) $out[] = ['name' => 'بدون نام', 'price' => null, 'tasks' => []]; continue; }
+        if (!is_array($p)) { if (!$strict) $out[] = ['name' => 'بدون نام', 'price' => null, 'desc' => '', 'tasks' => []]; continue; }
         $pname = in_str($p, 'name', 150, $strict, 'نام پکیج');
         if ($pname === '') $pname = 'بدون نام';
         try { $price = in_money($p, 'price', 'قیمت پکیج'); } catch (ApiError $e) { if ($strict) throw $e; $price = null; }
@@ -581,10 +585,10 @@ function sanitize_packages($raw, bool $strict = true): array
             $timing = (string)($t['timing'] ?? '');
             // موعد اختیاری: دقیقه نسبت به شروع رویداد (منفی = قبل از شروع)
             $due = (isset($t['due']) && $t['due'] !== '' && $t['due'] !== null && is_numeric(to_en_digits((string)$t['due']))) ? max(-525600, min(525600, (int)to_en_digits((string)$t['due']))) : null;
-            $tasks[] = ['title' => $title, 'role' => $role, 'timing' => in_array($timing, TIMINGS, true) ? $timing : TIMINGS[0], 'dep' => $dep, 'due' => $due];
+            $tasks[] = ['title' => $title, 'role' => $role, 'timing' => in_array($timing, TIMINGS, true) ? $timing : TIMINGS[0], 'dep' => $dep, 'due' => $due, 'from_end' => $due !== null && in_bool($t, 'from_end')];
             $titles[] = $title;
         }
-        $out[] = ['name' => $pname, 'price' => $price, 'tasks' => $tasks];
+        $out[] = ['name' => $pname, 'price' => $price, 'desc' => mb_substr(in_str($p, 'desc', 1000), 0, 300), 'tasks' => $tasks];
     }
     return $out;
 }
@@ -719,6 +723,50 @@ function event_core_fields(array $in): array
     return [$venueId, $guests, $start, $end];
 }
 
+/**
+ * افزودن یک پکیج به رویداد: ردیف فاکتور + وظایف متصل به همان ردیف (داخل تراکنش فراخواننده)
+ * @return array{0:string,1:int} شرح ردیف و تعداد وظایف
+ */
+function add_catalog_service(int $eventId, int $svcId, int $pkgIdx, int $qty, int $guests, ?string $start, ?string $end): array
+{
+    $svc = q_one('SELECT * FROM services WHERE id = ?', [$svcId]);
+    if (!$svc) throw new ApiError('یکی از سرویس‌های انتخاب‌شده دیگر وجود ندارد. صفحه را بارگذاری مجدد کنید.');
+    $pkgs = sanitize_packages(json_list($svc['packages']), false);
+    if (!isset($pkgs[$pkgIdx])) throw new ApiError("پکیج انتخاب‌شده برای «{$svc['name']}» وجود ندارد. صفحه را بارگذاری مجدد کنید.");
+    $pkg = $pkgs[$pkgIdx];
+    $costType = $svc['cost_type'] === 'individual' ? 'individual' : 'cumulative';
+    $unitName = $costType === 'individual' ? GUEST_UNIT : ($svc['unit'] ?: FIXED_UNIT);
+    if ($costType === 'individual') $qty = individual_qty($guests);
+    elseif ($unitName === FIXED_UNIT) $qty = 1;
+    $name = mb_substr($svc['name'] . ' - ' . $pkg['name'], 0, 100);
+    q('INSERT INTO event_services (event_id, service_name, frozen_price, cost_type, unit_price, qty, unit) VALUES (?, ?, ?, ?, ?, ?, ?)', [$eventId, $name, line_total($pkg['price'], $qty), $costType, $pkg['price'], $qty, $unitName]);
+    $rowId = (int)db()->lastInsertId();
+
+    $len = event_length_min($start, $end);
+    $ins = db()->prepare('INSERT INTO event_tasks (event_id, event_service_id, title, role_tag, timing_tag, depends_on_id, due_offset_min, due_from_end, due_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    $idsByTitle = []; // پیش‌نیازها فقط داخل همین پکیج جستجو می‌شوند
+    foreach ($pkg['tasks'] as $t) {
+        $off = $t['due'] === null ? default_due_offset($t['timing'], $start, $end) : $t['due'] + ($t['from_end'] ? $len : 0);
+        $ins->execute([$eventId, $rowId, $t['title'], $t['role'], $t['timing'], $idsByTitle[$t['dep']] ?? null, $off, $t['from_end'] ? 1 : 0, due_from_offset($start, $off)]);
+        $idsByTitle[$t['title']] ??= (int)db()->lastInsertId();
+    }
+    return [$name, count($pkg['tasks'])];
+}
+
+/** افزودن سرویس با وظایفش به رویدادی که قبلاً ساخته شده */
+function h_add_event_service(array $in, array $user): array
+{
+    $eventId = in_id($in, 'event_id', 'رویداد');
+    event_access($user, $eventId, 'finance');
+    $ev = event_access($user, $eventId, 'tasks');
+    $pdo = db();
+    $pdo->beginTransaction();
+    [$name, $n] = add_catalog_service($eventId, in_id($in, 'service_id', 'سرویس'), in_int($in, 'package_index', 0, null, 'پکیج') ?? 0, in_int($in, 'qty', 1, 1000000, 'تعداد') ?? 1, (int)$ev['guest_count'], $ev['start_date'], $ev['end_date']);
+    log_action($eventId, "سرویس «{$name}» با {$n} وظیفه به رویداد اضافه شد.");
+    $pdo->commit();
+    return ['success' => true, 'tasks' => $n];
+}
+
 function h_create_event(array $in, array $user): array
 {
     $title = in_str($in, 'title', 255, true, 'نام رویداد');
@@ -737,33 +785,13 @@ function h_create_event(array $in, array $user): array
     $eventId = (int)$pdo->lastInsertId();
     log_action($eventId, 'پرونده رویداد ایجاد شد.');
 
-    $insSvc = $pdo->prepare('INSERT INTO event_services (event_id, service_name, frozen_price, cost_type, unit_price, qty) VALUES (?, ?, ?, ?, ?, ?)');
-    $insTask = $pdo->prepare('INSERT INTO event_tasks (event_id, title, role_tag, timing_tag, depends_on_id, due_offset_min, due_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
     $seen = [];
     foreach ($selected as $sel) {
         if (!is_array($sel)) continue;
         $svcId = in_id($sel, 'service_id', 'سرویس');
-        $pkgIdx = in_int($sel, 'package_index', 0, null, 'پکیج') ?? 0;
         if (isset($seen[$svcId])) continue; // از هر سرویس فقط یک پکیج
         $seen[$svcId] = true;
-        $svc = q_one('SELECT * FROM services WHERE id = ?', [$svcId]);
-        if (!$svc) throw new ApiError('یکی از سرویس‌های انتخاب‌شده دیگر وجود ندارد. صفحه را بارگذاری مجدد کنید.');
-        $pkgs = sanitize_packages(json_list($svc['packages']), false);
-        if (!isset($pkgs[$pkgIdx])) throw new ApiError("پکیج انتخاب‌شده برای «{$svc['name']}» وجود ندارد. صفحه را بارگذاری مجدد کنید.");
-        $pkg = $pkgs[$pkgIdx];
-
-        $costType = $svc['cost_type'] === 'individual' ? 'individual' : 'cumulative';
-        $qty = $costType === 'individual' ? individual_qty($guests) : 1;
-        $unit = $pkg['price'];
-        $insSvc->execute([$eventId, mb_substr($svc['name'] . ' - ' . $pkg['name'], 0, 100), line_total($unit, $qty), $costType, $unit, $qty]);
-
-        $idsByTitle = []; // پیش‌نیازها فقط داخل همین پکیج جستجو می‌شوند
-        foreach ($pkg['tasks'] as $t) {
-            $depId = ($t['dep'] !== '' && isset($idsByTitle[$t['dep']])) ? $idsByTitle[$t['dep']] : null;
-            $off = $t['due'] ?? default_due_offset($t['timing'], $start, $end);
-            $insTask->execute([$eventId, $t['title'], $t['role'], $t['timing'], $depId, $off, due_from_offset($start, $off)]);
-            if (!isset($idsByTitle[$t['title']])) $idsByTitle[$t['title']] = (int)$pdo->lastInsertId();
-        }
+        add_catalog_service($eventId, $svcId, in_int($sel, 'package_index', 0, null, 'پکیج') ?? 0, in_int($sel, 'qty', 1, 1000000, 'تعداد') ?? 1, $guests, $start, $end);
     }
     notify_new_manager($managerId, $eventId, $title);
     $pdo->commit();
@@ -909,7 +937,7 @@ function h_update_event_status(array $in, array $user): array
 /** وظایف کاربر جاری (فقط وظایف خودش؛ وضعیت پیش‌نیاز از سمت سرور محاسبه می‌شود) */
 function h_get_my_tasks(array $in, array $user): array
 {
-    $rows = q_all('SELECT t.id, t.event_id, t.title, t.role_tag, t.timing_tag, t.is_done, t.has_issue, t.issue_note, t.depends_on_id, t.due_at, p.title AS dep_title, p.is_done AS dep_done,
+    $rows = q_all('SELECT t.id, t.event_id, t.title, t.role_tag, t.timing_tag, t.is_done, t.has_issue, t.issue_note, t.depends_on_id, t.due_at, es.service_name, p.title AS dep_title, p.is_done AS dep_done,
             (SELECT COUNT(*) FROM attachments a WHERE a.task_id = t.id) AS attach_count, (SELECT COUNT(*) FROM notes n WHERE n.task_id = t.id) AS note_count,
             e.title AS event_title, e.start_date, e.end_date, e.status AS event_status, v.name AS venue_name, v.address AS venue_address, v.gps_link AS venue_gps, o.logo AS org_logo,
             (SELECT COUNT(*) FROM delegations d WHERE d.task_id = t.id AND d.status = \'pending\') AS pending_delegation
@@ -918,6 +946,7 @@ function h_get_my_tasks(array $in, array $user): array
         LEFT JOIN venues v ON v.id = e.venue_id
         LEFT JOIN organizations o ON o.id = e.org_id
         LEFT JOIN event_tasks p ON p.id = t.depends_on_id
+        LEFT JOIN event_services es ON es.id = t.event_service_id
         WHERE t.assignee_id = ? AND e.is_template = 0 AND e.archived_at IS NULL AND e.status <> \'cancelled\'
         ORDER BY e.id DESC, t.id ASC', [$user['id']]);
     $groups = [];
@@ -1044,16 +1073,17 @@ function h_update_task_info(array $in, array $user): array
     $timing = (string)($in['timing_tag'] ?? '');
     $timing = in_array($timing, TIMINGS, true) ? $timing : null;
     // موعد: اگر ارسال شده باشد ذخیره می‌شود و نسبت به شروع رویداد هم ثبت می‌شود تا با جابجایی تاریخ رویداد جابجا شود
-    $due = $task['due_at']; $off = $task['due_offset_min'];
-    if (array_key_exists('due_at', $in)) {
+    $due = $task['due_at']; $off = $task['due_offset_min']; $fromEnd = (int)$task['due_from_end'];
+    if (array_key_exists('due_at', $in) && in_datetime($in, 'due_at', 'موعد') !== $due) {
         $due = in_datetime($in, 'due_at', 'موعد');
+        $fromEnd = 0;
         $off = ($due && $ev['start_date']) ? (int)round((strtotime($due) - strtotime($ev['start_date'])) / 60) : null;
-    } elseif ($timing !== $task['timing_tag'] && $timing && $off !== null && $task['timing_tag'] && (int)$off === default_due_offset($task['timing_tag'], $ev['start_date'], $ev['end_date'])) {
+    } elseif (!array_key_exists('due_at', $in) && !$fromEnd && $timing !== $task['timing_tag'] && $timing && $off !== null && $task['timing_tag'] && (int)$off === default_due_offset($task['timing_tag'], $ev['start_date'], $ev['end_date'])) {
         // بدون تعیین موعد (مثلاً در قالب‌ها) موعد پیش‌فرض همراه فاز عوض می‌شود
         $off = default_due_offset($timing, $ev['start_date'], $ev['end_date']);
         $due = due_from_offset($ev['start_date'], $off);
     }
-    q('UPDATE event_tasks SET title = ?, role_tag = ?, timing_tag = ?, due_at = ?, due_offset_min = ? WHERE id = ?', [$title, $role !== '' ? $role : null, $timing, $due, $off, $task['id']]);
+    q('UPDATE event_tasks SET title = ?, role_tag = ?, timing_tag = ?, due_at = ?, due_offset_min = ?, due_from_end = ? WHERE id = ?', [$title, $role !== '' ? $role : null, $timing, $due, $off, $fromEnd, $task['id']]);
     $changes = [];
     if ($task['title'] !== $title) $changes[] = "عنوان به «{$title}»";
     if ((string)$task['role_tag'] !== $role) $changes[] = 'نقش';
@@ -1064,18 +1094,24 @@ function h_update_task_info(array $in, array $user): array
 }
 
 /** حذف وظیفه: وظایف وابسته آزاد و درخواست‌های واگذاری آن لغو می‌شوند */
+/** حذف یک وظیفه و آزاد کردن وابستگی‌هایش (داخل تراکنش فراخواننده) */
+function delete_task_row(int $taskId): void
+{
+    q('UPDATE event_tasks SET depends_on_id = NULL WHERE depends_on_id = ?', [$taskId]);
+    foreach (q_all("SELECT id FROM delegations WHERE task_id = ? AND status = 'pending'", [$taskId]) as $d) {
+        q("UPDATE notifications SET is_read = 1 WHERE type = 'delegation' AND ref_id = ?", [$d['id']]);
+    }
+    q("UPDATE delegations SET status = 'cancelled' WHERE task_id = ? AND status = 'pending'", [$taskId]);
+    q('DELETE FROM event_tasks WHERE id = ?', [$taskId]);
+}
+
 function h_delete_task(array $in, array $user): array
 {
     $task = task_with_event(in_id($in, 'task_id', 'وظیفه'));
     event_access($user, (int)$task['event_id'], 'tasks');
     $pdo = db();
     $pdo->beginTransaction();
-    q('UPDATE event_tasks SET depends_on_id = NULL WHERE depends_on_id = ?', [$task['id']]);
-    foreach (q_all("SELECT id FROM delegations WHERE task_id = ? AND status = 'pending'", [$task['id']]) as $d) {
-        q("UPDATE notifications SET is_read = 1 WHERE type = 'delegation' AND ref_id = ?", [$d['id']]);
-    }
-    q("UPDATE delegations SET status = 'cancelled' WHERE task_id = ? AND status = 'pending'", [$task['id']]);
-    q('DELETE FROM event_tasks WHERE id = ?', [$task['id']]);
+    delete_task_row((int)$task['id']);
     log_action((int)$task['event_id'], "وظیفه «{$task['title']}» حذف شد.");
     $pdo->commit();
     return ['success' => true];
@@ -1117,9 +1153,20 @@ function h_delete_finance_item(array $in, array $user): array
     $row = q_one('SELECT * FROM event_services WHERE id = ?', [in_id($in, 'service_id', 'ردیف فاکتور')]);
     if (!$row) throw new ApiError('ردیف فاکتور یافت نشد.', 404);
     event_access($user, (int)$row['event_id'], 'finance');
+    $withTasks = in_bool($in, 'delete_tasks');
+    if ($withTasks) event_access($user, (int)$row['event_id'], 'tasks');
+    $pdo = db();
+    $pdo->beginTransaction();
+    $gone = 0;
+    if ($withTasks) {
+        // کار انجام‌شده یا دارای پیوست و یادداشت، سابقه است و می‌ماند
+        foreach (q_all('SELECT id FROM event_tasks t WHERE event_service_id = ? AND is_done = 0 AND NOT EXISTS (SELECT 1 FROM attachments a WHERE a.task_id = t.id) AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.task_id = t.id)', [$row['id']]) as $t) { delete_task_row((int)$t['id']); $gone++; }
+    }
+    q('UPDATE event_tasks SET event_service_id = NULL WHERE event_service_id = ?', [$row['id']]);
     q('DELETE FROM event_services WHERE id = ?', [$row['id']]);
-    log_action((int)$row['event_id'], "ردیف فاکتور «{$row['service_name']}» " . ($row['frozen_price'] === null ? '(بدون قیمت)' : 'به مبلغ ' . number_format((float)$row['frozen_price']) . ' تومان') . ' حذف شد.');
-    return ['success' => true];
+    log_action((int)$row['event_id'], "ردیف فاکتور «{$row['service_name']}» " . ($row['frozen_price'] === null ? '(بدون قیمت)' : 'به مبلغ ' . number_format((float)$row['frozen_price']) . ' تومان') . ($gone ? " همراه {$gone} وظیفه انجام‌نشده" : '') . ' حذف شد.');
+    $pdo->commit();
+    return ['success' => true, 'tasks_deleted' => $gone];
 }
 
 function h_update_finance_totals(array $in, array $user): array

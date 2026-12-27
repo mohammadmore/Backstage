@@ -117,3 +117,62 @@ test('قالب ویرایش می‌شود و موعد وظایفش حفظ می�
   const n = (await detail(made)).tasks[0];
   assert.deepEqual([n.title, n.due_at], ['چیدمان سالن', '2030-06-10 08:00:00']);
 });
+
+test('فهرست آماده: ورود، ساختار درست و اتصال وظیفه به سرویس', { skip }, async () => {
+  const info = await admin.ok('catalog_info');
+  assert.equal((await admin.call('catalog_import', { expected_services: info.current.services + 1 })).status, 409);
+  await admin.ok('add_master_item', { type: 'service', name: 'سرویس قدیمی', packages: [{ name: 'الف', price: '1000', tasks: [] }] });
+  const { current } = await admin.ok('catalog_info');
+  assert.equal(current.priced, 1);
+  const r = await admin.ok('catalog_import', { expected_services: current.services });
+  assert.ok(r.backup, 'پیش از حذف باید پشتیبان ساخته شود');
+  const md = await admin.ok('get_master_data');
+  assert.equal(md.services.length, info.new.services);
+  assert.ok(!md.services.some((s) => s.name === 'سرویس قدیمی'));
+  assert.equal(new Set(md.services.map((s) => s.name)).size, md.services.length, 'نام تکراری');
+  // کار این سرویس‌ها پیش از پایان رویداد تمام می‌شود
+  const before = ['طراحی هویت بصری رویداد', 'دعوت و پیگیری مهمانان', 'مجوزها و بیمه رویداد', 'اطلاع‌رسانی و تبلیغات رویداد', 'کلیپ و موشن‌گرافیک صحنه', 'صبحانه', 'آب معدنی با برچسب اختصاصی', 'کارت شناسایی مهمان', 'بلیت سفر'];
+  for (const s of md.services) {
+    for (const p of JSON.parse(s.packages)) {
+      const at = `${s.name} / ${p.name}`;
+      assert.equal(p.price, null, at);
+      assert.ok(p.tasks.length >= 3 && p.desc, at);
+      assert.ok(`${s.name} - ${p.name}`.length <= 100, at);
+      assert.ok(before.includes(s.name) || p.tasks.some((t) => t.from_end), `${at}: کاری برای حین یا پایان رویداد ندارد`);
+      const key = (t) => (t.from_end ? 1e7 : 0) + t.due;
+      for (const t of p.tasks) if (t.dep) assert.ok(key(p.tasks.find((x) => x.title === t.dep)) <= key(t), `${at}: ${t.title}`);
+    }
+  }
+
+  const svc = (n) => md.services.find((s) => s.name === n).id;
+  const id = await event({ guest_count: 120, selected_services: [
+    { service_id: svc('عکاسی رویداد'), package_index: 0, qty: 2 }, { service_id: svc('شام'), package_index: 0, qty: 7 }, { service_id: svc('مدیریت و هماهنگی رویداد'), package_index: 0, qty: 9 }] });
+  let d = await detail(id);
+  assert.deepEqual(d.services.map((s) => [s.qty, s.unit]), [[2, 'روز'], [120, 'مهمان'], [1, 'پروژه']]);
+  const row = d.services[0].id;
+  const back = () => d.tasks.find((t) => t.event_service_id === row && t.title.startsWith('کپی همه کارت‌ها'));
+  assert.equal(back().due_at, '2030-05-02 01:00:00', '۳ ساعت بعد از پایان');
+  const put = (end) => admin.ok('update_event_details', { event_id: id, guest_count: 120, start_date: '2030-05-01T18:00', end_date: end });
+  await put('2030-05-03T20:00'); d = await detail(id);
+  assert.equal(back().due_at, '2030-05-03 23:00:00', 'با پایان رویداد جابجا می‌شود');
+  // ویرایش عنوان نباید موعد را از پایان رویداد جدا کند
+  await admin.ok('update_task_info', { task_id: back().id, title: 'کپی همه کارت‌ها (ویرایش)', timing_tag: back().timing_tag, due_at: '2030-05-03T23:00' });
+  await put('2030-05-01T22:00'); d = await detail(id);
+  assert.equal(back().due_at, '2030-05-02 01:00:00');
+
+  const copy = (await admin.ok('duplicate_event', { event_id: id, title: 'کپی', start_date: '2030-07-01T08:00', end_date: '2030-07-02T08:00' })).id;
+  const c = await detail(copy);
+  const ct = c.tasks.find((t) => t.title.startsWith('کپی همه کارت‌ها'));
+  assert.deepEqual([ct.event_service_id, ct.due_at], [c.services[0].id, '2030-07-02 11:00:00']);
+
+  const n = d.tasks.length;
+  const add = await admin.ok('add_event_service', { event_id: id, service_id: svc('کیک رویداد'), package_index: 0, qty: 3 });
+  d = await detail(id);
+  assert.equal(d.tasks.length, n + add.tasks);
+  const first = d.tasks.find((t) => t.event_service_id === row);
+  await admin.ok('update_task', { task_id: first.id, is_done: true });
+  const count = d.tasks.filter((t) => t.event_service_id === row).length;
+  assert.equal((await admin.ok('delete_finance_item', { service_id: row, delete_tasks: true })).tasks_deleted, count - 1, 'کار انجام‌شده می‌ماند');
+  d = await detail(id);
+  assert.equal(d.tasks.find((t) => t.id === first.id).event_service_id, null);
+});

@@ -100,6 +100,7 @@ export default function StaffDashboard({ user, onLogout, onChangePassword, onSec
                     <div className="flex-1 min-w-0">
                         <div className={`font-semibold leading-relaxed ${done ? 'line-through text-slate-500' : 'text-slate-800 dark:text-white'}`}>{toPersianNum(t.title)}</div>
                         <div className="flex flex-wrap gap-1.5 mt-1.5">
+                            {t.service_name && <span className="text-xs text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded-md border glass-soft">{toPersianNum(t.service_name.split(' - ')[0])}</span>}
                             {t.role_tag && <span className="text-xs text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-700/50 bg-grad-soft">@{toPersianNum(t.role_tag)}</span>}
                             {locked && <span className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/40 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800 inline-flex items-center gap-1"><Icons.Lock /> منتظر: {toPersianNum(t.dep_title)}</span>}
                             {pendingDeleg && <span className="text-xs text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 px-2 py-0.5 rounded-md border border-blue-200">در انتظار تایید واگذاری</span>}

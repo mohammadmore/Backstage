@@ -1,31 +1,29 @@
 import React, { useState, useEffect } from 'react';
 import { SlideGroup } from '../lib/motion';
 import { api } from '../lib/api';
-import { toPersianNum, safeJson, parseDate, formatMoney } from '../lib/utils';
+import { isOn, SERVICE_TAGS, serviceUnit, needsQty, GUEST_UNIT, toPersianNum, safeJson, parseDate, formatMoney } from '../lib/utils';
 import { toast, confirmDialog } from '../lib/ui';
 import { Icons } from '../components/Icons';
 import JalaliDatePicker, { hasPartialDate } from '../components/JalaliDatePicker';
 import { NumInput } from '../components/NumInput';
 
+/** پاسخ «خیر» سرویس‌هایی را پنهان می‌کند که برچسب همان پرسش را دارند (برچسب در فرم سرویس تعیین می‌شود) */
 const HYBRID_QUESTIONS = [
-    { id: 'q_intl', short: 'مهمان خارجی', text: 'آیا در رویداد شما مهمان خارجی یا سخنران بین‌المللی حضور دارد؟', keywords: ['مترجم', 'انگلیسی', 'ارزی', 'vip', 'وی آی پی', 'تشریفات'] },
-    { id: 'q_outdoor', short: 'فضای باز', text: 'آیا بخش اصلی یا جانبی رویداد در فضای باز (باغ/روف‌گاردن) است؟', keywords: ['فضای باز', 'باغ', 'چادر', 'اسپیس', 'مه‌پاش', 'سایبان'] },
-    { id: 'q_stream', short: 'پخش زنده', text: 'آیا رویداد نیاز به پخش زنده (استریم) یا برگزاری وبینار موازی دارد؟', keywords: ['پخش زنده', 'استریم', 'وبینار', 'آپارات', 'اینترنت', 'سیار'] },
-    { id: 'q_food', short: 'پذیرایی اصلی', text: 'آیا پذیرایی اصلی (ناهار/شام گرم) برای مهمانان در نظر دارید؟', keywords: ['شام', 'ناهار', 'چلو', 'کباب', 'بوفه گرم', 'پذیرایی'] }
+    { id: 'intl', text: 'آیا مهمان یا سخنران خارجی دارید؟' },
+    { id: 'travel', text: 'آیا مهمان یا سخنرانی از شهر دیگری می‌آید که سفر یا اقامت لازم داشته باشد؟' },
+    { id: 'outdoor', text: 'آیا بخشی از رویداد در فضای باز برگزار می‌شود؟' },
+    { id: 'stream', text: 'آیا برنامه پخش زنده یا سخنران آنلاین دارد؟' },
+    { id: 'food', text: 'آیا ناهار یا شام می‌دهید؟' },
 ];
 
 /** وضعیت سرویس بر اساس پاسخ‌های پرسشنامه + دلیل آن */
 const serviceVisibility = (svc, answers) => {
-    let hidden = []; let conditional = false;
-    const name = (svc.name || '').toLowerCase();
-    HYBRID_QUESTIONS.forEach(q => {
-        if (q.keywords.some(kw => name.includes(kw.toLowerCase()))) {
-            if (answers[q.id] === 'no') hidden.push(q.short);
-            if (answers[q.id] === 'unknown') conditional = true;
-        }
-    });
-    return { vis: hidden.length ? 'hidden' : conditional ? 'conditional' : 'normal', reasons: hidden };
+    const tags = safeJson(svc.tags, []).filter(t => SERVICE_TAGS[t]);
+    const hidden = tags.filter(t => answers[t] === 'no').map(t => SERVICE_TAGS[t]);
+    const vis = hidden.length ? 'hidden' : tags.some(t => answers[t] === 'yes') ? 'suggested' : tags.some(t => answers[t] === 'unknown') ? 'conditional' : 'normal';
+    return { vis, reasons: hidden };
 };
+const VIS_ORDER = { suggested: 0, normal: 1, conditional: 2, hidden: 3 };
 
 const EMPTY_FORM = { title: '', event_type: '', org_id: '', contact_name: '', venue_id: '', guest_count: '', start_date: '', end_date: '' };
 
@@ -36,7 +34,10 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
     const [step, setStep] = useState(0);
     const [maxStep, setMaxStep] = useState(0);
     const [form, setForm] = useState(EMPTY_FORM);
-    const [selected, setSelected] = useState({}); // { [service_id]: package_index }
+    // { [service_id]: package_index } — سرویس‌های «پیش‌فرض» از ابتدا انتخاب شده‌اند
+    const [initial] = useState(() => Object.fromEntries((md.services || []).filter(s => isOn(s.is_default) && safeJson(s.packages, []).length).map(s => [String(s.id), 0])));
+    const [selected, setSelected] = useState(initial);
+    const [qtys, setQtys] = useState({}); // { [service_id]: تعداد }
     const [hybridAnswers, setHybridAnswers] = useState({});
     const [showHidden, setShowHidden] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -47,7 +48,7 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
         api('check_conflicts', null, { start_date: form.start_date, end_date: form.end_date || '' }, { silent: true }).then(r => setBusyVenues((r && r.venues_busy) || {}));
     }, [form.start_date, form.end_date]);
 
-    const dirty = JSON.stringify(form) !== JSON.stringify(EMPTY_FORM) || Object.keys(selected).length > 0 || Object.keys(hybridAnswers).length > 0;
+    const dirty = JSON.stringify(form) !== JSON.stringify(EMPTY_FORM) || JSON.stringify(selected) !== JSON.stringify(initial) || Object.keys(hybridAnswers).length > 0;
 
     // هشدار هنگام بستن تب/رفرش و هنگام خروج با دکمه بازگشت مرورگر
     useEffect(() => {
@@ -108,9 +109,15 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
         const pkg = svc ? packagesOf(svc)[idx] : null;
         if (!svc || !pkg) return null;
         const unit = pkg.price === '' || pkg.price === null || pkg.price === undefined ? null : Number(pkg.price);
-        const qty = svc.cost_type === 'individual' ? (guestsNum > 0 ? guestsNum : 1) : 1;
+        const qty = svc.cost_type === 'individual' ? (guestsNum > 0 ? guestsNum : 1) : needsQty(svc) ? Math.max(1, Number(qtys[sid]) || 1) : 1;
         return { svc, pkg, idx, unit, qty, total: unit === null ? null : unit * qty };
     }).filter(Boolean);
+    const qtyInput = (svc) => (
+        <label className="mt-3 flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-300">
+            تعداد ({serviceUnit(svc)}):
+            <NumInput aria-label={`تعداد ${svc.name}`} value={qtys[String(svc.id)] ?? 1} onChange={v => setQtys(q => ({ ...q, [String(svc.id)]: v }))} className="glass-field w-24 border-2 p-2 rounded-xl text-center" dir="ltr" />
+        </label>
+    );
     const countInCat = (catId) => selectedLines.filter(l => catId === null ? uncategorizedServices.includes(l.svc) : String(l.svc.category_id) === String(catId)).length;
 
     const validateStep = (s) => {
@@ -135,7 +142,7 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
             manager_id: form.manager_id || null,
             venue_id: form.venue_id || null,
             guest_count: form.guest_count || 0,
-            selected_services: selectedLines.map(l => ({ service_id: l.svc.id, package_index: l.idx })),
+            selected_services: selectedLines.map(l => ({ service_id: l.svc.id, package_index: l.idx, qty: l.qty })),
         });
         setSaving(false);
         if (res) { toast('رویداد جدید ساخته شد.'); onDone(res.id); }
@@ -265,7 +272,7 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
             const withVis = catServices.map(svc => ({ svc, ...serviceVisibility(svc, hybridAnswers) }));
             const hiddenCount = withVis.filter(x => x.vis === 'hidden').length;
             const visible = withVis.filter(x => x.vis !== 'hidden' || showHidden || selected[String(x.svc.id)] !== undefined)
-                .sort((a, b) => ({ normal: 0, conditional: 1, hidden: 2 }[a.vis] - { normal: 0, conditional: 1, hidden: 2 }[b.vis]));
+                .sort((a, b) => VIS_ORDER[a.vis] - VIS_ORDER[b.vis]);
 
             return (
                 <div className="fade-in max-w-4xl mx-auto">
@@ -284,10 +291,12 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
                                 <div key={svc.id} className={`glass border p-4 rounded-2xl ${vis === 'hidden' ? 'border-dashed border-slate-300 dark:border-white/10' : vis === 'conditional' ? 'border-amber-300 dark:border-amber-700' : 'border-violet-200/60 dark:border-white/10'}`}>
                                     <div className="flex flex-wrap items-center gap-2 mb-3">
                                         <div className="font-bold text-slate-800 dark:text-white">{toPersianNum(svc.name)}</div>
-                                        {svc.cost_type === 'individual' && <span className="glass-soft text-[11px] text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded-full">نفری</span>}
+                                        <span className="glass-soft text-[11px] text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded-full">{serviceUnit(svc) === GUEST_UNIT ? 'به ازای هر مهمان' : `واحد: ${serviceUnit(svc)}`}</span>
+                                        {vis === 'suggested' && <span className="bg-green-100 dark:bg-green-900/40 text-green-800 dark:text-green-300 text-[11px] px-2 py-0.5 rounded-full">متناسب با پاسخ شما</span>}
                                         {vis === 'conditional' && <span className="bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 text-[11px] px-2 py-0.5 rounded-full">در صورت نیاز</span>}
                                         {vis === 'hidden' && <span className="glass-soft text-slate-600 dark:text-slate-300 text-[11px] px-2 py-0.5 rounded-full">پنهان‌شده (پاسخ «خیر» به: {reasons.join('، ')})</span>}
                                     </div>
+                                    {svc.description && <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed -mt-1.5 mb-3">{toPersianNum(svc.description)}</p>}
                                     {pkgs.length === 0 && <p className="text-xs text-slate-500">برای این سرویس پکیجی تعریف نشده است (از بخش مدیریت دیتابیس اضافه کنید).</p>}
                                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                                         {pkgs.map((pkg, idx) => {
@@ -299,12 +308,14 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
                                                         <span className="font-semibold text-sm text-slate-800 dark:text-slate-200 leading-relaxed">{toPersianNum(pkg.name)}</span>
                                                         <span className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${isSel ? 'bg-grad border-indigo-600 text-white' : 'border-slate-300 dark:border-white/10'}`}>{isSel && <Icons.Check />}</span>
                                                     </span>
-                                                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">{hasPrice ? formatMoney(pkg.price) + ' تومان' + (svc.cost_type === 'individual' ? ' / نفر' : '') : 'نیاز به استعلام (TBD)'}</span>
-                                                    <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-1">{toPersianNum((pkg.tasks || []).length)} میکروتسک</span>
+                                                    {pkg.desc && <span className="block text-xs text-slate-500 dark:text-slate-400 leading-relaxed mb-1.5">{toPersianNum(pkg.desc)}</span>}
+                                                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">{hasPrice ? formatMoney(pkg.price) + ' تومان' + (serviceUnit(svc) !== 'پروژه' ? ` / ${serviceUnit(svc)}` : '') : 'نیاز به استعلام (TBD)'}</span>
+                                                    <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-1">{toPersianNum((pkg.tasks || []).length)} وظیفه</span>
                                                 </button>
                                             );
                                         })}
                                     </div>
+                                    {needsQty(svc) && selected[String(svc.id)] !== undefined && qtyInput(svc)}
                                 </div>
                             );
                         })}
@@ -331,7 +342,7 @@ export default function EventCreate({ md, user, onDone, onClose, registerGuard }
                     {selectedLines.length === 0 && <p className="p-4 text-sm text-slate-500">هنوز سرویسی انتخاب نشده است.</p>}
                     {selectedLines.map(l => (
                         <div key={l.svc.id} className="p-3.5 flex justify-between items-center gap-3 text-sm">
-                            <span className="text-slate-800 dark:text-slate-200">{toPersianNum(l.svc.name)} <span className="text-slate-500">— {toPersianNum(l.pkg.name)}</span>{l.qty > 1 && <span className="text-slate-500"> × {toPersianNum(l.qty)}</span>}</span>
+                            <span className="text-slate-800 dark:text-slate-200">{toPersianNum(l.svc.name)} <span className="text-slate-500">— {toPersianNum(l.pkg.name)}</span>{(l.qty > 1 || needsQty(l.svc)) && <span className="text-slate-500"> × {toPersianNum(l.qty)} {serviceUnit(l.svc)}</span>}</span>
                             <span className="flex items-center gap-2 shrink-0">
                                 <b className="text-slate-900 dark:text-white" dir="ltr">{l.total === null ? 'TBD' : formatMoney(l.total)}</b>
                                 <button type="button" onClick={() => toggleService(l.svc, l.idx)} className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg" aria-label={`حذف ${l.svc.name}`}><Icons.Trash /></button>
