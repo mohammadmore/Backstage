@@ -125,23 +125,27 @@ function h_duplicate_event(array $in, array $user): array
     ]);
     $newId = (int)$pdo->lastInsertId();
     $qty = individual_qty($guests);
+    $svcMap = [];
     foreach (q_all('SELECT * FROM event_services WHERE event_id = ? ORDER BY id', [$srcId]) as $sv) {
         $q = $sv['cost_type'] === 'individual' ? $qty : (int)$sv['qty'];
         $unit = $sv['unit_price'] !== null ? (float)$sv['unit_price'] : null;
-        q('INSERT INTO event_services (event_id, service_name, frozen_price, cost_type, unit_price, qty) VALUES (?, ?, ?, ?, ?, ?)', [$newId, $sv['service_name'], line_total($unit, $q), $sv['cost_type'], $unit, $q]);
+        q('INSERT INTO event_services (event_id, service_name, frozen_price, cost_type, unit_price, qty, unit) VALUES (?, ?, ?, ?, ?, ?, ?)', [$newId, $sv['service_name'], line_total($unit, $q), $sv['cost_type'], $unit, $q, $sv['unit']]);
+        $svcMap[(int)$sv['id']] = (int)$pdo->lastInsertId();
     }
     $map = [];
     $tasks = q_all('SELECT * FROM event_tasks WHERE event_id = ? ORDER BY id', [$srcId]);
     foreach ($tasks as $t) {
         $off = $t['due_offset_min'] !== null ? (int)$t['due_offset_min'] : null;
-        q('INSERT INTO event_tasks (event_id, title, role_tag, timing_tag, assignee_id, due_offset_min, due_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
-            $newId, $t['title'], $t['role_tag'], $t['timing_tag'], $copyAssignees ? $t['assignee_id'] : null, $off, due_from_offset($start, $off),
+        q('INSERT INTO event_tasks (event_id, event_service_id, due_from_end, title, role_tag, timing_tag, assignee_id, due_offset_min, due_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+            $newId, $svcMap[(int)$t['event_service_id']] ?? null, $t['due_from_end'], $t['title'], $t['role_tag'], $t['timing_tag'], $copyAssignees ? $t['assignee_id'] : null, $off, due_from_offset($start, $off),
         ]);
         $map[(int)$t['id']] = (int)$pdo->lastInsertId();
     }
     foreach ($tasks as $t) {
         if ($t['depends_on_id'] && isset($map[(int)$t['depends_on_id']])) q('UPDATE event_tasks SET depends_on_id = ? WHERE id = ?', [$map[(int)$t['depends_on_id']], $map[(int)$t['id']]]);
     }
+    // طول رویداد جدید ممکن است با مبدا فرق کند؛ موعدهای وابسته به پایان با آن هماهنگ می‌شوند
+    recompute_due_dates($newId, $src['start_date'], $src['end_date']);
     log_action($newId, $asTemplate ? "قالب از روی رویداد «{$src['title']}» ساخته شد." : "پرونده از روی «{$src['title']}» کپی شد.");
     if (!$asTemplate) notify_new_manager($managerId, $newId, $title);
     $pdo->commit();

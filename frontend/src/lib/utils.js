@@ -85,6 +85,18 @@ export const EVENT_STATUS = {
 export const isClosed = (ev) => ev.status === 'completed' || ev.status === 'cancelled';
 export const statusInfo = (s) => EVENT_STATUS[s] || EVENT_STATUS.draft;
 
+// همان ثابت‌های backend/inc/bootstrap.php
+export const GUEST_UNIT = 'مهمان';
+export const FIXED_UNIT = 'پروژه';
+export const SERVICE_UNITS = [FIXED_UNIT, 'عدد', 'نفر', 'روز', 'ساعت', 'شب', 'دستگاه', 'مترمربع'];
+export const SERVICE_TAGS = { intl: 'مهمان خارجی', travel: 'مهمان شهر دیگر', outdoor: 'فضای باز', stream: 'پخش زنده', food: 'ناهار و شام' };
+/** نقش‌های پیشنهادی وظایف؛ یکدست ماندنشان تخصیص گروهی را درست نگه می‌دارد */
+export const TASK_ROLES = ['مدیر پروژه', 'هماهنگ‌کننده اجرایی', 'مدیر صحنه', 'تشریفات و پذیرش', 'سرپرست پذیرایی', 'تامین و خرید', 'عکاس', 'تصویربردار', 'تدوینگر', 'طراح گرافیک', 'مسئول صدا و نور', 'مسئول پخش و نمایشگر', 'مسئول دکور و نصب', 'حمل و انبار', 'پشتیبانی شبکه'];
+/** واحد شمارش سرویس (سرویس‌های قدیمی واحد ندارند) */
+export const serviceUnit = (s) => s.cost_type === 'individual' ? GUEST_UNIT : (s.unit || FIXED_UNIT);
+/** آیا هنگام انتخاب این سرویس باید تعداد پرسیده شود؟ */
+export const needsQty = (s) => ![GUEST_UNIT, FIXED_UNIT].includes(serviceUnit(s));
+
 export const TIMINGS = ['پیش‌تولید', 'روز قبل از رویداد', 'روز رویداد', 'پایان رویداد', 'پس‌تولید'];
 
 // ---------------------------------------------------------------

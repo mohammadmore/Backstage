@@ -3,7 +3,7 @@ import { useBranding } from '../lib/branding';
 import { api } from '../lib/api';
 import { toast } from '../lib/ui';
 import VenueAddress from '../components/VenueAddress';
-import { toPersianNum, toJalaliDateTime, toJalaliDate, formatMoney } from '../lib/utils';
+import { serviceUnit, needsQty, toPersianNum, toJalaliDateTime, toJalaliDate, formatMoney } from '../lib/utils';
 import { Icons } from '../components/Icons';
 
 /** پورتال عمومی کارفرما: پیش‌فاکتور، پرداخت‌ها، پیشرفت کار و تایید آنلاین (بدون نیاز به ورود) */
@@ -66,7 +66,7 @@ export default function PortalPage({ token }) {
                 <ul className="divide-y divide-violet-100 dark:divide-white/10">
                     {d.services.map((s, i) => (
                         <li key={i} className="py-3 flex flex-wrap justify-between gap-2 text-sm">
-                            <span className="text-slate-800 dark:text-slate-100">{toPersianNum(i + 1)}. {toPersianNum(s.service_name)} {Number(s.qty) > 1 && <span className="text-slate-500">× {toPersianNum(s.qty)}</span>}</span>
+                            <span className="text-slate-800 dark:text-slate-100">{toPersianNum(i + 1)}. {toPersianNum(s.service_name)} {Number(s.qty) > 1 && <span className="text-slate-500">× {toPersianNum(s.qty)}{needsQty(s) && ` ${serviceUnit(s)}`}</span>}</span>
                             <b className="text-slate-800 dark:text-white" dir="ltr">{s.frozen_price !== null ? formatMoney(s.frozen_price) : 'در حال استعلام'}</b>
                         </li>
                     ))}

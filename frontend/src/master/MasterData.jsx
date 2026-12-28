@@ -20,7 +20,7 @@ export const MASTER_TABS = [
 ];
 const isDesktop = () => window.matchMedia('(min-width: 1024px)').matches;
 
-export default function MasterData({ md, reload, tab = 'categories', onTabChange }) {
+export default function MasterData({ md, user, reload, tab = 'categories', onTabChange }) {
     const tabInfo = MASTER_TABS.find(t => t.id === tab) || MASTER_TABS[0];
     const typeStr = tabInfo.type;
     const [catName, setCatName] = useState('');
@@ -119,6 +119,25 @@ export default function MasterData({ md, reload, tab = 'categories', onTabChange
         reload();
     };
 
+    /** جایگزینی همه خدمات و دسته‌ها با فهرست آماده (فقط مدیر کل) */
+    const importCatalog = async () => {
+        const info = await api('catalog_info');
+        if (!info) return;
+        const c = info.current, n = info.new;
+        const ok = await confirmDialog({
+            title: 'جایگزینی با فهرست آماده',
+            message: toPersianNum((c.services || c.categories ? `هر ${c.services} سرویس و ${c.categories} دسته فعلی حذف می‌شود${c.priced ? ` (قیمت ${c.priced} سرویس هم پاک می‌شود)` : ''}. پیش از حذف، نسخه پشتیبان ساخته می‌شود.\n` : '')
+                + `${n.services} سرویس در ${n.categories} دسته با ${n.packages} پکیج، بدون قیمت، وارد می‌شود.\nرویدادها و قالب‌های موجود تغییر نمی‌کنند.`),
+            confirmText: c.services ? 'حذف و جایگزینی' : 'وارد کردن', danger: c.services > 0,
+        });
+        if (!ok) return;
+        setBusy(true);
+        const r = await api('catalog_import', { expected_services: c.services });
+        setBusy(false);
+        if (r) { toast(`${toPersianNum(r.services)} سرویس وارد شد. قیمت‌ها را از ویرایش هر سرویس وارد کنید.`, 'success', 8000); setEditItem(null); setFormKey(k => k + 1); }
+        reload();
+    };
+
     const showForm = formOpen || !!editItem;
 
     return (
@@ -193,6 +212,12 @@ export default function MasterData({ md, reload, tab = 'categories', onTabChange
                             ? `${toPersianNum(visibleList.length)} مورد از ${toPersianNum(fullList.length)} — برای تغییر ترتیب، جستجو را پاک کنید.`
                             : 'آیتم‌های بالای لیست در جلسات پرزنت اول نمایش داده می‌شوند. برای تغییر ترتیب، ردیف را با دستگیره ⠿ بکشید (یا از فلش‌ها استفاده کنید).'}
                     </p>
+                    {tab === 'services' && user?.is_admin && (
+                        <div className="glass-soft border rounded-2xl p-3.5 mb-4 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-700 dark:text-slate-300">
+                            <span>فهرست آماده خدمات با وظایف، موعد و پیش‌نیاز</span>
+                            <button type="button" disabled={busy} onClick={importCatalog} className="glass border px-4 py-2 rounded-xl font-semibold disabled:opacity-60">{fullList.length ? 'جایگزینی با فهرست آماده' : 'وارد کردن فهرست آماده'}</button>
+                        </div>
+                    )}
                     <ul className="space-y-2.5">
                         {fullList.length === 0 && <li className="text-center text-slate-500 py-8">هنوز {tabInfo.noun}ی ثبت نشده است.</li>}
                         {fullList.length > 0 && visibleList.length === 0 && <li className="text-center text-slate-500 py-8">موردی با این جستجو پیدا نشد.</li>}

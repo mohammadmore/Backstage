@@ -20,6 +20,12 @@ const TIMING_DEFAULT_OFFSET = [
 const GUEST_CATEGORIES = ['عادی', 'VIP', 'سخنران', 'رسانه', 'میهمان ویژه', 'عوامل'];
 const PAYMENT_METHODS = ['نقدی', 'کارت به کارت', 'واریز بانکی', 'چک', 'بیعانه', 'سایر'];
 const TIMINGS = ['پیش‌تولید', 'روز قبل از رویداد', 'روز رویداد', 'پایان رویداد', 'پس‌تولید'];
+// واحد شمارش سرویس. «مهمان» یعنی تعداد خودکار از تعداد مهمانان رویداد گرفته می‌شود؛ «پروژه» یعنی یک عدد ثابت
+const GUEST_UNIT = 'مهمان';
+const FIXED_UNIT = 'پروژه';
+const SERVICE_UNITS = [FIXED_UNIT, 'عدد', 'نفر', 'روز', 'ساعت', 'شب', 'دستگاه', 'مترمربع'];
+// برچسب‌هایی که پرسشنامه رویداد جدید بر اساس آن‌ها سرویس را پنهان یا پیشنهاد می‌کند (کلید => عنوان)
+const SERVICE_TAGS = ['intl' => 'مهمان خارجی', 'travel' => 'مهمان شهر دیگر', 'outdoor' => 'فضای باز', 'stream' => 'پخش زنده', 'food' => 'ناهار و شام'];
 const MASTER_TABLES = ['staff' => 'users', 'category' => 'categories', 'org' => 'organizations', 'venue' => 'venues', 'service' => 'services'];
 const EVENT_STATUSES = [
     'draft' => 'پیش‌نویس',

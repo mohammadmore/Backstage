@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 if (!defined('EVENT_APP')) { http_response_code(403); exit; }
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 /**
  * مهاجرت نسخه‌بندی‌شده دیتابیس.
@@ -23,7 +23,7 @@ function run_migrations(): void
     }
     try {
         $version = (int)(q_val("SELECT v FROM schema_meta WHERE k = 'version'") ?? 0);
-        $steps = [1 => 'migration_1', 2 => 'migration_2', 3 => 'migration_3', 4 => 'migration_4', 5 => 'migration_5', 6 => 'migration_6', 7 => 'migration_7'];
+        $steps = [1 => 'migration_1', 2 => 'migration_2', 3 => 'migration_3', 4 => 'migration_4', 5 => 'migration_5', 6 => 'migration_6', 7 => 'migration_7', 8 => 'migration_8'];
         foreach ($steps as $v => $fn) {
             if ($version < $v) {
                 $fn($pdo);
@@ -200,15 +200,34 @@ function migration_4(PDO $pdo): void
     }
 }
 
+/** طول رویداد به دقیقه؛ تا وقتی تاریخ‌ها کامل نیست ۸ ساعت فرض می‌شود */
+function event_length_min(?string $start, ?string $end): int
+{
+    return ($start && $end) ? max(0, (int)((strtotime($end) - strtotime($start)) / 60)) : 8 * 60;
+}
+
 /** موعد پیش‌فرض (دقیقه نسبت به شروع) بر اساس فاز */
 function default_due_offset(string $timing, ?string $start, ?string $end): ?int
 {
     if (!array_key_exists($timing, TIMING_DEFAULT_OFFSET)) return null;
     $v = TIMING_DEFAULT_OFFSET[$timing];
-    $len = ($start && $end) ? max(0, (int)((strtotime($end) - strtotime($start)) / 60)) : 8 * 60;
+    $len = event_length_min($start, $end);
     if ($v === null) return $len;
     if ($v === 'end+3d') return $len + 3 * 1440;
     return (int)$v;
+}
+
+/** نسخه ۸: واحد، برچسب و شرح سرویس + اتصال وظیفه به ردیف فاکتور + موعد نسبت به پایان رویداد */
+function migration_8(PDO $pdo): void
+{
+    try_exec($pdo, 'ALTER TABLE `services` ADD COLUMN `unit` varchar(20) DEFAULT NULL');
+    try_exec($pdo, 'ALTER TABLE `services` ADD COLUMN `tags` varchar(255) DEFAULT NULL');
+    try_exec($pdo, 'ALTER TABLE `services` ADD COLUMN `description` varchar(500) DEFAULT NULL');
+    try_exec($pdo, 'ALTER TABLE `services` ADD COLUMN `is_default` tinyint(1) NOT NULL DEFAULT 0');
+    try_exec($pdo, 'ALTER TABLE `event_services` ADD COLUMN `unit` varchar(20) DEFAULT NULL');
+    try_exec($pdo, 'ALTER TABLE `event_tasks` ADD COLUMN `event_service_id` int(11) DEFAULT NULL');
+    try_exec($pdo, 'ALTER TABLE `event_tasks` ADD COLUMN `due_from_end` tinyint(1) NOT NULL DEFAULT 0');
+    try_exec($pdo, 'ALTER TABLE `event_tasks` ADD INDEX `idx_tasks_service` (`event_service_id`)');
 }
 
 /** نسخه ۵: بایگانی رویدادها */

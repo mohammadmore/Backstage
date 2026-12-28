@@ -68,7 +68,7 @@ function h_portal_view(array $in): array
             'client_approved_total' => $ev['client_approved_total'], 'approval_outdated' => approval_outdated($id, $ev),
         ],
         'invoice_hash' => invoice_hash($id, $ev),
-        'services' => q_all('SELECT service_name, cost_type, qty, unit_price, frozen_price FROM event_services WHERE event_id = ? ORDER BY id', [$id]),
+        'services' => q_all('SELECT service_name, cost_type, unit, qty, unit_price, frozen_price FROM event_services WHERE event_id = ? ORDER BY id', [$id]),
         'payments' => q_all('SELECT amount, paid_at, method FROM payments WHERE event_id = ? ORDER BY paid_at', [$id]),
         'fin' => ['subtotal' => $fin['subtotal'], 'discount' => $fin['discount'], 'tax' => $fin['tax'], 'total' => $fin['total'], 'paid' => $fin['paid'], 'remaining' => $fin['remaining'], 'tbd' => $fin['tbd']],
         'phases' => $phases,
