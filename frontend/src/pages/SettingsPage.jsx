@@ -144,8 +144,9 @@ export default function SettingsPage({ user, onOpenSecurity }) {
                 )}
             </Section>
 
-            <Section title="زمان‌بندی خودکار (Cron)" desc="یادآوری‌ها، اعلان وظایف عقب‌افتاده، ارسال پیامک‌های صف و پشتیبان‌گیری خودکار با اجرای دوره‌ای این فرمان انجام می‌شود. در cPanel → Cron Jobs، هر ۱۵ دقیقه:">
-                <code className="block glass-soft border rounded-xl p-3 text-xs break-all" dir="ltr">php {'{'}مسیر پوشه event{'}'}/cron.php</code>
+            <Section title="زمان‌بندی خودکار (Cron)" desc="یادآوری‌ها، اعلان وظایف عقب‌افتاده، ارسال پیامک‌های صف و پشتیبان‌گیری خودکار با اجرای دوره‌ای این فرمان انجام می‌شود. در cPanel ← Cron Jobs گزینه «Once Per Fifteen Minutes» را انتخاب و این فرمان را در کادر Command بچسبانید:">
+                <code className="block glass-soft border rounded-xl p-3 text-xs break-all select-all" dir="ltr">{s.cron_command}</code>
+                <button type="button" onClick={() => navigator.clipboard.writeText(s.cron_command).then(() => toast('فرمان کپی شد.', 'success'), () => toast('کپی نشد؛ متن را انتخاب و دستی کپی کنید.', 'warning'))} className="glass border px-4 py-2 rounded-xl text-sm font-semibold mt-2">کپی فرمان</button>
                 <label className="text-sm text-slate-700 dark:text-slate-300 flex flex-wrap items-center gap-2 mt-4">بایگانی خودکار رویدادهای «پایان‌یافته»
                     <select value={String(s.archive_after_days ?? '0')} onChange={e => set('archive_after_days', e.target.value)} className="glass-field border-2 p-1.5 rounded-lg">
                         {[['0', 'غیرفعال'], ['1', '۱ روز بعد از پایان'], ['7', '۷ روز بعد از پایان'], ['30', '۳۰ روز بعد از پایان'], ['90', '۹۰ روز بعد از پایان']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}

@@ -3,7 +3,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -36,7 +36,7 @@ before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'evm-test-'));
   cpSync('backend', join(dir, 'site'), { recursive: true, filter: (p) => !/inc[\\/](config\.php|sessions|logs)/.test(p) });
   writeFileSync(join(dir, 'site/inc/config.php'), `<?php return ['db'=>['host'=>${php(TEST_DB_HOST)},'name'=>${php(NAME)},'user'=>${php(TEST_DB_USER)},'pass'=>${php(TEST_DB_PASS)}],'force_https'=>false,'setup_key'=>${php(KEY)},'storage_dir'=>${php(join(dir, 'data'))}];`);
-  writeFileSync(join(dir, 'reset.php'), `<?php $c=(require ${php(join(dir, 'site/inc/config.php'))})['db'];$p=new PDO("mysql:host={$c['host']};dbname={$c['name']}",$c['user'],$c['pass']);foreach($p->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $t)$p->exec("DROP TABLE \`$t\`");`);
+  writeFileSync(join(dir, 'reset.php'), `<?php $c=(require ${php(join(dir, 'site/inc/config.php'))})['db'];$p=new PDO("mysql:host={$c['host']};dbname={$c['name']}",$c['user'],$c['pass']);foreach($p->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $t)$p->exec("DROP TABLE \`$t\`");if(isset($argv[1]))$p->exec('CREATE TABLE wp_posts (id int)');`);
   execFileSync('php', [join(dir, 'reset.php')]);
   server = spawn('php', ['-S', `127.0.0.1:${TEST_PORT}`, '-t', join(dir, 'site')], { stdio: 'ignore', env: { ...process.env, PHP_CLI_SERVER_WORKERS: '4' }, detached: true });
   for (let i = 0; i < 50; i++) { try { await fetch(BASE + '?action=me'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
@@ -175,4 +175,39 @@ test('فهرست آماده: ورود، ساختار درست و اتصال وظ
   assert.equal((await admin.ok('delete_finance_item', { service_id: row, delete_tasks: true })).tasks_deleted, count - 1, 'کار انجام‌شده می‌ماند');
   d = await detail(id);
   assert.equal(d.tasks.find((t) => t.id === first.id).event_service_id, null);
+});
+
+// آخرین تست: دیتابیس آزمایشی را خالی می‌کند
+test('نصب از مرورگر', { skip }, async () => {
+  const site = join(dir, 'fresh'), cfg = join(site, 'inc/config.php'), port = Number(TEST_PORT) + 1;
+  cpSync('backend', site, { recursive: true, filter: (p) => !/inc[\\/](config\.php|sessions|logs)/.test(p) });
+  const s2 = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', site], { stdio: 'ignore' });
+  const send = async (action, body) => {
+    const r = await fetch(`http://127.0.0.1:${port}/api.php?action=${action}`, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { 'X-Requested-With': 'EventMaster' } });
+    return { status: r.status, data: await r.json() };
+  };
+  try {
+    for (let i = 0; i < 50; i++) { try { await send('me'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    const me = (await send('me')).data;
+    assert.ok(me.needs_install && me.checks.every((c) => c.ok), JSON.stringify(me));
+    assert.equal((await send('get_events')).status, 503);
+    const db = { db_host: TEST_DB_HOST, db_name: NAME, db_user: TEST_DB_USER, db_pass: TEST_DB_PASS };
+    assert.equal((await send('install_check', { ...db, db_host: 'evil.example.com' })).status, 400);
+    assert.match((await send('install_check', { ...db, db_pass: 'wrong' })).data.error, /رمز دیتابیس/);
+    // دیتابیس دارای اطلاعات: فقط وصل می‌شود
+    assert.equal((await send('install_check', db)).data.existing, true);
+    assert.equal((await send('install', db)).data.existing, true);
+    assert.equal((await send('login', { username: 'boss', password: PASS })).data.user.username, 'boss');
+    assert.equal((await send('install', db)).status, 404, 'پس از نصب بسته می‌شود');
+    // دیتابیس خالی: مدیر و فهرست خدمات
+    rmSync(cfg); execFileSync('php', [join(dir, 'reset.php')]);
+    const who = { full_name: 'مدیر تازه', username: 'first', password: PASS, with_catalog: true };
+    assert.equal((await send('install', { ...db, ...who, password: '123456' })).status, 400);
+    assert.ok(!existsSync(cfg), 'با رمز ضعیف چیزی نصب نمی‌شود');
+    const r = await send('install', { ...db, ...who });
+    assert.deepEqual([r.status, r.data.user?.is_admin, r.data.services], [200, true, 79], JSON.stringify(r.data));
+    // دیتابیس برنامه دیگر
+    rmSync(cfg); execFileSync('php', [join(dir, 'reset.php'), 'other']);
+    assert.match((await send('install_check', db)).data.error, /برنامه دیگری/);
+  } finally { s2.kill(); }
 });

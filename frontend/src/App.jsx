@@ -7,6 +7,7 @@ import { toPersianNum, applyTheme, currentTheme } from './lib/utils';
 import { toast, confirmDialog } from './lib/ui';
 import { useRoute, navigate } from './lib/router';
 import { Icons } from './components/Icons';
+import InstallForm from './components/InstallForm';
 import StaffDashboard from './staff/StaffDashboard';
 import EventDashboard from './events/EventDashboard';
 import EventDetail, { DETAIL_TABS } from './events/EventDetail';
@@ -105,6 +106,8 @@ export default function App() {
     const [wizardOpen, setWizardOpen] = useState(false);
     const [twofaStep, setTwofaStep] = useState(false);
     const [needsSetup, setNeedsSetup] = useState(false);
+    const [install, setInstall] = useState(null); // پیش‌نیازها، فقط وقتی برنامه هنوز نصب نشده است
+    const [bootError, setBootError] = useState('');
     const [showSecurity, setShowSecurity] = useState(false);
     const brand = useBranding();
     const wizardGuard = useRef(null);
@@ -114,7 +117,7 @@ export default function App() {
     // نشست منقضی: به‌جای خروج کامل، پنجره ورود مجدد روی همان صفحه باز می‌شود تا داده‌های فرم‌ها از بین نروند
     useEffect(() => {
         setUnauthorizedHandler(() => { if (userRef.current) setSessionExpired(true); });
-        api('me', null, {}, { silent: false }).then(res => { if (res && res.user) setUser(res.user); else if (res && res.needs_setup) setNeedsSetup(true); setBooting(false); });
+        api('me', null, {}, { silent: true, onError: (st, msg) => setBootError(msg || (st ? 'خطای سرور' : 'سرور پاسخ درستی نداد. اینترنت را بررسی کنید. اگر تازه نصب کرده‌اید، مطمئن شوید همه فایل‌های بسته باز (Extract) شده‌اند و نسخه PHP هاست ۸٫۱ یا بالاتر است.')) }).then(res => { if (res && res.needs_install) setInstall(res.checks); else if (res && res.user) setUser(res.user); else if (res && res.needs_setup) setNeedsSetup(true); setBooting(false); });
     }, []);
 
     // «مدیر» در این فایل یعنی هر کاربر دفتری (مدیر کل، مدیر پروژه، حسابدار)؛ جزئیات دسترسی در perms
@@ -232,7 +235,9 @@ export default function App() {
                     ? <img src={brand.system_logo} alt="" className="w-20 h-20 object-contain mx-auto mb-4 rounded-2xl" />
                     : <div className="w-16 h-16 text-indigo-600 dark:text-indigo-400 rounded-full flex items-center justify-center mx-auto mb-4 bg-grad-soft"><Icons.Tent /></div>}
                 <h1 className="text-3xl font-bold mb-7 text-grad">{toPersianNum(brand.system_name)}</h1>
-                {needsSetup ? <SetupForm onDone={(res) => { setNeedsSetup(false); finishLogin(res); }} />
+                {bootError && <p role="alert" className="text-sm leading-relaxed text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-xl p-3 mb-4 text-right">{bootError} <button type="button" onClick={() => window.location.reload()} className="underline font-semibold">تلاش دوباره</button></p>}
+                {install ? <InstallForm checks={install} onDone={(res) => { setInstall(null); if (res.user) { finishLogin(res); toast(res.services ? `نصب تمام شد و ${toPersianNum(res.services)} سرویس وارد شد.` : 'نصب تمام شد.', 'success', 8000); } else toast('به اطلاعات قبلی وصل شد. با نام کاربری و رمز قبلی وارد شوید.', 'success', 10000); }} />
+                    : needsSetup ? <SetupForm onDone={(res) => { setNeedsSetup(false); finishLogin(res); }} />
                     : twofaStep ? <TwofaForm onSubmit={login2fa} onBack={() => setTwofaStep(false)} busy={loggingIn} />
                         : <LoginForm onSubmit={login} busy={loggingIn} />}
             </main>

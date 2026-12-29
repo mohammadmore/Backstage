@@ -84,6 +84,16 @@ const SETTING_KEYS = [
     'system_name' => 'str', 'system_logo' => 'image', 'studio_logo' => 'image',
 ];
 
+/** فرمان کامل Cron برای همین هاست، با همان نسخه PHP سایت */
+function cron_command(): string
+{
+    $v = PHP_MAJOR_VERSION . PHP_MINOR_VERSION;
+    $php = 'php';
+    // cPanel و CloudLinux؛ اگر open_basedir اجازه بررسی ندهد همان php می‌ماند
+    foreach (["/opt/cpanel/ea-php$v/root/usr/bin/php", "/opt/alt/php$v/usr/bin/php", '/usr/local/bin/php'] as $p) if (@is_file($p)) { $php = $p; break; }
+    return $php . ' ' . escapeshellarg(dirname(__DIR__, 2) . '/cron.php') . ' >/dev/null 2>&1';
+}
+
 function h_get_settings(): array
 {
     $out = [];
@@ -101,6 +111,7 @@ function h_get_settings(): array
     $out['archive_after_days'] = $out['archive_after_days'] ?? '0';
     $out['sms_events'] = SMS_EVENTS;
     $out['cron_last_run'] = get_setting('cron_last_run', null);
+    $out['cron_command'] = cron_command();
     $out['curl'] = function_exists('curl_init');
     $out['office_without_2fa'] = q_all("SELECT id, full_name, role FROM users WHERE role IN ('" . implode("','", OFFICE_ROLES) . "') AND is_shadow = 0 AND totp_enabled = 0");
     return $out;

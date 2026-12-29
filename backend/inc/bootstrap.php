@@ -53,15 +53,16 @@ class ApiError extends RuntimeException
 // ---------------------------------------------------------------
 // تنظیمات و اتصال دیتابیس
 // ---------------------------------------------------------------
-function app_config(): array
+/** @param array|null $set تنظیمات موقت هنگام نصب، پیش از ساخته شدن config.php */
+function app_config(?array $set = null): array
 {
     static $cfg = null;
     if ($cfg === null) {
         $file = __DIR__ . '/config.php';
-        if (!is_file($file)) {
+        if (!$set && !is_file($file)) {
             throw new ApiError('فایل تنظیمات (inc/config.php) یافت نشد. فایل config.sample.php را کپی و تکمیل کنید.', 500);
         }
-        $loaded = require $file;
+        $loaded = $set ?? require $file;
         if (!is_array($loaded) || empty($loaded['db'])) {
             throw new ApiError('فایل تنظیمات نامعتبر است.', 500);
         }
