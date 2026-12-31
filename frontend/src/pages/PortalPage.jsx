@@ -5,8 +5,9 @@ import { toast } from '../lib/ui';
 import VenueAddress from '../components/VenueAddress';
 import { serviceUnit, needsQty, toPersianNum, toJalaliDateTime, toJalaliDate, formatMoney } from '../lib/utils';
 import { Icons } from '../components/Icons';
+import { Contact, Milestones, Program, Payment, Files, Messages, Guests } from './PortalExtras';
 
-/** پورتال عمومی کارفرما: پیش‌فاکتور، پرداخت‌ها، پیشرفت کار و تایید آنلاین (بدون نیاز به ورود) */
+/** پورتال عمومی کارفرما: پیش‌فاکتور و تایید آن، پرداخت‌ها، مراحل کار، برنامه، فایل و پیام (بدون نیاز به ورود) */
 export default function PortalPage({ token }) {
     const brand = useBranding();
     const [d, setD] = useState(null);
@@ -32,8 +33,6 @@ export default function PortalPage({ token }) {
     if (err) return <div className="min-h-screen flex items-center justify-center p-6"><div className="glass-strong rounded-3xl p-8 max-w-md text-center"><h1 className="text-lg font-bold text-slate-800 dark:text-white mb-2">لینک نامعتبر</h1><p className="text-sm text-slate-600 dark:text-slate-300">{err}</p></div></div>;
     if (!d) return <p className="text-center py-24 text-slate-500 pulse-text">در حال بارگذاری...</p>;
     const ev = d.event; const f = d.fin;
-    const totalTasks = d.phases.reduce((s, p) => s + p.total, 0);
-    const doneTasks = d.phases.reduce((s, p) => s + p.done, 0);
 
     return (
         <div className="max-w-4xl mx-auto p-4 sm:p-8 space-y-5 fade-in">
@@ -61,6 +60,9 @@ export default function PortalPage({ token }) {
                 </dl>
             </header>
 
+            <Contact contact={d.contact} />
+            {ev.status !== 'cancelled' && <Milestones rows={d.milestones} />}
+
             <section className="glass rounded-3xl border p-5 sm:p-6" aria-labelledby="inv-h">
                 <h2 id="inv-h" className="font-bold text-lg text-slate-800 dark:text-white mb-4">پیش‌فاکتور خدمات</h2>
                 <ul className="divide-y divide-violet-100 dark:divide-white/10">
@@ -87,21 +89,6 @@ export default function PortalPage({ token }) {
                 )}
             </section>
 
-            {totalTasks > 0 && (
-                <section className="glass rounded-3xl border p-5 sm:p-6" aria-labelledby="prog-h">
-                    <h2 id="prog-h" className="font-bold text-lg text-slate-800 dark:text-white mb-1">پیشرفت آماده‌سازی</h2>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">{toPersianNum(Math.round((doneTasks / totalTasks) * 100))}٪ کارها انجام شده است</p>
-                    <ul className="space-y-3">
-                        {d.phases.map(p => (
-                            <li key={p.phase}>
-                                <div className="flex justify-between text-sm mb-1"><span className="text-slate-700 dark:text-slate-200">{p.phase}</span><span className="text-slate-500">{toPersianNum(p.done)} از {toPersianNum(p.total)}</span></div>
-                                <div className="h-2 rounded-full bg-violet-100 dark:bg-white/10"><div className="h-2 rounded-full bg-grad" style={{ width: `${(p.done / p.total) * 100}%` }} /></div>
-                            </li>
-                        ))}
-                    </ul>
-                </section>
-            )}
-
             <section className="glass-strong rounded-3xl border p-5 sm:p-6 print:hidden" aria-labelledby="ap-h">
                 <h2 id="ap-h" className="font-bold text-lg text-slate-800 dark:text-white mb-2">تایید پیش‌فاکتور</h2>
                 {ev.client_approved_at && !ev.approval_outdated ? (
@@ -122,6 +109,12 @@ export default function PortalPage({ token }) {
                     </form>
                 )}
             </section>
+
+            <Payment d={d} token={token} reload={load} />
+            <Program rows={d.program} eventStart={ev.start_date} />
+            <Guests stats={d.guest_stats} guests={d.guests} />
+            <Files d={d} token={token} reload={load} />
+            <Messages d={d} token={token} reload={load} />
         </div>
     );
 }

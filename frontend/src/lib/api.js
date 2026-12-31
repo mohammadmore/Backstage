@@ -14,7 +14,7 @@ export const setUnauthorizedHandler = (fn) => { unauthorizedHandler = fn; };
  * @param {string} action نام وب‌سرویس
  * @param {object|null} body بدنه درخواست POST (null => GET)
  * @param {object} params پارامترهای کوئری اضافه برای GET
- * @param {{silent?: boolean, onError?: (status: number, message: string) => void}} opts silent: خطا نمایش داده نشود؛ onError: کد وضعیت خطای سرور (۰ یعنی پاسخی از سرور نرسید)
+ * @param {{silent?: boolean, timeout?: number, onError?: (status: number, message: string) => void}} opts silent: خطا نمایش داده نشود؛ onError: کد وضعیت خطای سرور (۰ یعنی پاسخی از سرور نرسید)
  * @returns {Promise<any|null>} در صورت خطا null برمی‌گرداند
  */
 export async function api(action, body = null, params = {}, opts = {}) {
@@ -28,6 +28,10 @@ export async function api(action, body = null, params = {}, opts = {}) {
   }
   let res;
   let data = null;
+  // اینترنت ضعیف ممکن است درخواست را بی‌پایان معطل کند؛ پس از timeout مثل قطعی حساب می‌شود
+  const abort = opts.timeout ? new AbortController() : null;
+  const timer = abort && setTimeout(() => abort.abort(), opts.timeout);
+  if (abort) init.signal = abort.signal;
   try {
     res = await fetch(`api.php?${qs.toString()}`, init);
     data = await res.json();
@@ -36,6 +40,7 @@ export async function api(action, body = null, params = {}, opts = {}) {
     if (opts.onError) opts.onError(0, '');
     return null;
   } finally {
+    if (timer) clearTimeout(timer);
     if (body) busyEnd();
   }
   if (res.status === 401 && !LOGIN_ACTIONS.includes(action)) {

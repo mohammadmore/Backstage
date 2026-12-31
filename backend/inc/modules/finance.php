@@ -184,8 +184,8 @@ function h_get_payouts(array $in, array $user): array
 }
 
 // ---------- گزارش‌ها ----------
-/** ماه شمسی یک تاریخ میلادی، مثل «1406-01» (نوروز ۲۰ یا ۲۱ مارس است؛ پس ماه میلادی مبنای درستی نیست) */
-function jalali_month_key(string $date): string
+/** تاریخ شمسی یک تاریخ میلادی: [سال، ماه، روز] */
+function jalali_parts(string $date): array
 {
     [$gy, $gm, $gd] = array_map('intval', explode('-', substr($date, 0, 10)));
     $gy2 = $gm > 2 ? $gy + 1 : $gy;
@@ -196,8 +196,31 @@ function jalali_month_key(string $date): string
     $jy += 4 * intdiv($days, 1461);
     $days %= 1461;
     if ($days > 365) { $jy += intdiv($days - 1, 365); $days = ($days - 1) % 365; }
-    $jm = $days < 186 ? 1 + intdiv($days, 31) : 7 + intdiv($days - 186, 30);
-    return sprintf('%04d-%02d', $jy, $jm);
+    return $days < 186 ? [$jy, 1 + intdiv($days, 31), 1 + $days % 31] : [$jy, 7 + intdiv($days - 186, 30), 1 + ($days - 186) % 30];
+}
+
+/** ماه شمسی، مثل «1406-01» (نوروز ۲۰ یا ۲۱ مارس است؛ پس ماه میلادی مبنای درستی نیست) */
+function jalali_month_key(string $date): string
+{
+    [$y, $m] = jalali_parts($date);
+    return sprintf('%04d-%02d', $y, $m);
+}
+
+function to_fa_digits(string $s): string
+{
+    return strtr($s, ['0' => '۰', '1' => '۱', '2' => '۲', '3' => '۳', '4' => '۴', '5' => '۵', '6' => '۶', '7' => '۷', '8' => '۸', '9' => '۹']);
+}
+
+/** «۱۲ اردیبهشت ۱۴۰۶» برای متن اعلان و پیامک */
+function jalali_date(string $date): string
+{
+    [$y, $m, $d] = jalali_parts($date);
+    return to_fa_digits("$d " . ['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور', 'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند'][$m - 1] . " $y");
+}
+
+function jalali_datetime(string $dt): string
+{
+    return jalali_date($dt) . ' ساعت ' . to_fa_digits(substr($dt, 11, 5));
 }
 
 function h_get_reports(array $in, array $user): array
@@ -206,7 +229,7 @@ function h_get_reports(array $in, array $user): array
     $to = in_date($in, 'to', 'پایان بازه') ?? date('Y-m-d');
     [$scope, $sp] = event_scope_sql($user);
     $events = q_all("SELECT e.* FROM events e WHERE e.is_template = 0 AND $scope AND DATE(COALESCE(e.start_date, e.created_at)) BETWEEN ? AND ?", [...$sp, $from, $to]);
-    $tot = ['events' => count($events), 'revenue' => 0, 'paid' => 0, 'outstanding' => 0, 'fees' => 0, 'profit' => 0, 'tbd_rows' => 0];
+    $tot = ['events' => count($events), 'revenue' => 0, 'paid' => 0, 'outstanding' => 0, 'fees' => 0, 'expenses' => 0, 'profit' => 0, 'tbd_rows' => 0];
     $status = array_fill_keys(array_keys(EVENT_STATUSES), 0);
     // پیش‌نویس و لغوشده درآمد و طلب نیستند؛ جدا جمع می‌شوند تا دیده شوند ولی ارقام اصلی را بزرگ نکنند
     $excluded = [];
@@ -225,13 +248,13 @@ function h_get_reports(array $in, array $user): array
             continue;
         }
         $committed[] = (int)$e['id'];
-        $tot['revenue'] += $f['total']; $tot['paid'] += $f['paid']; $tot['fees'] += $f['fees']; $tot['tbd_rows'] += $f['tbd'];
+        $tot['revenue'] += $f['total']; $tot['paid'] += $f['paid']; $tot['fees'] += $f['fees']; $tot['expenses'] += $f['expenses']; $tot['tbd_rows'] += $f['tbd'];
         if ($f['remaining'] > 0) { $tot['outstanding'] += $f['remaining']; $receivables[] = ['id' => (int)$e['id'], 'title' => $e['title'], 'start_date' => $e['start_date'], 'total' => $f['total'], 'paid' => $f['paid'], 'remaining' => $f['remaining']]; }
         $m = jalali_month_key((string)($e['start_date'] ?? $e['created_at']));
         $months[$m] = $months[$m] ?? ['month' => $m, 'revenue' => 0, 'paid' => 0, 'events' => 0];
         $months[$m]['revenue'] += $f['total']; $months[$m]['paid'] += $f['paid']; $months[$m]['events']++;
     }
-    $tot['profit'] = $tot['revenue'] - $tot['fees'];
+    $tot['profit'] = $tot['revenue'] - $tot['fees'] - $tot['expenses'];
     ksort($months);
     usort($receivables, fn($a, $b) => $b['remaining'] <=> $a['remaining']);
     $in = implode(',', $active ?: [0]);
@@ -243,7 +266,7 @@ function h_get_reports(array $in, array $user): array
         FROM event_services WHERE event_id IN ($inCommitted) GROUP BY name ORDER BY revenue DESC, cnt DESC LIMIT 10");
     $topVenues = q_all("SELECT v.name, COUNT(*) AS cnt, v.rating_score, v.rating_count FROM events e JOIN venues v ON v.id = e.venue_id WHERE e.id IN ($in) GROUP BY v.id ORDER BY cnt DESC LIMIT 5");
     $fin = $user['perms']['finance'];
-    if (!$fin) { foreach (['revenue', 'paid', 'outstanding', 'fees', 'profit'] as $k) unset($tot[$k]); $receivables = []; $excluded = []; }
+    if (!$fin) { foreach (['revenue', 'paid', 'outstanding', 'fees', 'expenses', 'profit'] as $k) unset($tot[$k]); $receivables = []; $excluded = []; }
     return [
         'range' => ['from' => $from, 'to' => $to],
         'totals' => $tot, 'excluded' => array_values($excluded), 'status' => $status, 'months' => array_values($months), 'tasks' => $tasks,

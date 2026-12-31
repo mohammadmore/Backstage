@@ -21,8 +21,12 @@ import ReportsPage from './pages/ReportsPage';
 import SettingsPage from './pages/SettingsPage';
 import PortalPage from './pages/PortalPage';
 import CheckinPage from './pages/CheckinPage';
+import InvitePage from './pages/InvitePage';
+import MyProfile from './staff/MyProfile';
+import { setQueueUser, pendingActions } from './lib/offline';
+import { disablePush } from './lib/push';
 
-const OFFICE_SECTIONS = ['events', 'calendar', 'reports', 'master', 'settings', 'checkin'];
+const OFFICE_SECTIONS = ['events', 'calendar', 'reports', 'master', 'settings', 'checkin', 'my'];
 
 const inputCls = 'glass-soft w-full border-2 p-3.5 rounded-2xl text-center font-semibold focus:border-indigo-500 dark:text-white';
 
@@ -120,6 +124,8 @@ export default function App() {
         api('me', null, {}, { silent: true, onError: (st, msg) => setBootError(msg || (st ? 'خطای سرور' : 'سرور پاسخ درستی نداد. اینترنت را بررسی کنید. اگر تازه نصب کرده‌اید، مطمئن شوید همه فایل‌های بسته باز (Extract) شده‌اند و نسخه PHP هاست ۸٫۱ یا بالاتر است.')) }).then(res => { if (res && res.needs_install) setInstall(res.checks); else if (res && res.user) setUser(res.user); else if (res && res.needs_setup) setNeedsSetup(true); setBooting(false); });
     }, []);
 
+    useEffect(() => { setQueueUser(user ? user.id : null); }, [user && user.id]);
+
     // «مدیر» در این فایل یعنی هر کاربر دفتری (مدیر کل، مدیر پروژه، حسابدار)؛ جزئیات دسترسی در perms
     const isAdmin = !!(user && user.is_office);
     const perms = (user && user.perms) || {};
@@ -151,7 +157,7 @@ export default function App() {
     // ---------- مسیرها (فقط مدیر) ----------
     const [section, sub, sub2] = route.parts;
     useEffect(() => {
-        if (!isAdmin || user.must_change_password || section === 'portal') return;
+        if (!isAdmin || user.must_change_password || section === 'portal' || section === 'invite') return;
         const allowed = OFFICE_SECTIONS.filter(x => (x !== 'master' || perms.master) && (x !== 'settings' || perms.settings));
         if (!allowed.includes(section)) navigate('events', { replace: true });
     }, [isAdmin, section, user && user.must_change_password]);
@@ -172,6 +178,9 @@ export default function App() {
     const closeWizard = () => { wizardGuard.current = null; setWizardOpen(false); navigate('events', { replace: true }); };
 
     const logout = async () => {
+        const waiting = pendingActions().length;
+        if (waiting && !(await confirmDialog({ title: 'خروج؟', message: `${toPersianNum(waiting)} کار بدون اینترنت ثبت شده و هنوز فرستاده نشده است. در همین گوشی می‌ماند و بعد از ورود دوباره شما فرستاده می‌شود.`, confirmText: 'خروج', cancelText: 'ماندن' }))) return;
+        await disablePush(); // نفر بعدی این گوشی نباید اعلان‌های این حساب را ببیند
         await api('logout', {}, {}, { silent: true });
         setUser(null); setMd({}); setNotifs([]); setShowPwd(false); setWizardOpen(false); setSessionExpired(false); setTwofaStep(false); setShowSecurity(false);
         try { navigator.serviceWorker?.controller?.postMessage('clear-api-cache'); } catch (e) { /* */ }
@@ -222,6 +231,7 @@ export default function App() {
 
     // پورتال کارفرما بدون نیاز به ورود
     if (section === 'portal' && sub) return <PortalPage token={sub} />;
+    if (section === 'invite' && sub) return <InvitePage token={sub} />;
 
     if (booting) return <div className="p-10 text-center"><h2 className="text-indigo-600 dark:text-indigo-400 text-xl font-bold pulse-text">در حال راه‌اندازی سیستم...</h2></div>;
 
@@ -273,10 +283,11 @@ export default function App() {
     }
 
     // ---------- پنل مدیر ----------
-    const view = { master: 'MASTER', calendar: 'CALENDAR', reports: 'REPORTS', settings: 'SETTINGS', checkin: 'CHECKIN' }[section] || 'EVENTS';
+    const view = { master: 'MASTER', calendar: 'CALENDAR', reports: 'REPORTS', settings: 'SETTINGS', checkin: 'CHECKIN', my: 'MY' }[section] || 'EVENTS';
     const navItems = [
         { href: '#/events', v: 'EVENTS', label: 'رویدادها', show: true },
         { href: '#/calendar', v: 'CALENDAR', label: 'تقویم', show: true },
+        { href: '#/my', v: 'MY', label: user.role === 'manager' ? 'کارهای من' : 'حساب من', show: true },
         { href: '#/reports', v: 'REPORTS', label: 'گزارش‌ها', show: perms.reports },
         { href: `#/master/${MASTER_TABS.some(t => t.id === sub) ? sub : 'categories'}`, v: 'MASTER', label: 'دیتابیس‌ها', show: perms.master },
         { href: '#/settings', v: 'SETTINGS', label: 'تنظیمات', show: perms.settings },
@@ -320,6 +331,7 @@ export default function App() {
 
             <main className="flex-1 w-full max-w-[100rem] mx-auto relative p-4 md:p-8 pt-0 md:pt-0">
                 {view === 'CALENDAR' && <CalendarPage />}
+                {view === 'MY' && (user.role === 'manager' ? <div className="mt-2"><StaffDashboard embedded user={user} /></div> : <div className="mt-6 max-w-3xl mx-auto"><MyProfile /></div>)}
                 {view === 'REPORTS' && <ReportsPage user={user} />}
                 {view === 'SETTINGS' && <SettingsPage user={user} onOpenSecurity={() => setShowSecurity(true)} />}
                 {view === 'CHECKIN' && sub && <CheckinPage eventId={Number(sub)} onBack={() => window.history.back()} />}

@@ -39,10 +39,10 @@ export default function SettingsPage({ user, onOpenSecurity }) {
     const set = (k, v) => { setS({ ...s, [k]: v }); setDirty(true); };
     const save = async () => {
         const payload = {};
-        ['twofa_mode', 'sms_provider', 'sms_sender', 'sms_signature', 'sms_api_key', 'reminder_hour', 'backup_auto', 'backup_files', 'backup_keep', 'archive_after_days', 'company_name', 'system_name', 'system_logo', 'studio_logo',
+        ['twofa_mode', 'sms_provider', 'sms_sender', 'sms_signature', 'sms_api_key', 'reminder_hour', 'backup_auto', 'backup_files', 'backup_keep', 'archive_after_days', 'company_name', 'studio_phone', 'pay_card', 'pay_iban', 'pay_owner', 'system_name', 'system_logo', 'studio_logo',
             ...Object.keys(s.sms_events).map(k => 'sms_on_' + k)].forEach(k => { if (s[k] !== undefined && s[k] !== null) payload[k] = typeof s[k] === 'boolean' ? s[k] : String(s[k]); });
         Object.keys(s.sms_events).forEach(k => { payload['sms_on_' + k] = s['sms_on_' + k] === true || s['sms_on_' + k] === '1'; });
-        ['backup_auto', 'backup_files'].forEach(k => { payload[k] = s[k] === true || s[k] === '1'; });
+        ['backup_auto', 'backup_files', 'portal_manager', 'team_phones'].forEach(k => { payload[k] = s[k] === true || s[k] === '1'; });
         if (await api('save_settings', payload)) { toast('تنظیمات ذخیره شد.'); load(); loadBranding(); }
     };
     const testSms = async () => {
@@ -106,6 +106,18 @@ export default function SettingsPage({ user, onOpenSecurity }) {
                 {s.twofa_mode === 'required_office' && s.office_without_2fa?.length > 0 && (
                     <p className="text-xs text-amber-700 dark:text-amber-400 mt-3">این کاربران هنوز فعال نکرده‌اند و در ورود بعدی مجبور به فعال‌سازی می‌شوند: {s.office_without_2fa.map(u => `${u.full_name} (${ROLE_LABELS[u.role] || u.role})`).join('، ')}</p>
                 )}
+            </Section>
+
+            <Section title="تماس، پرداخت و دسترسی به شماره‌ها" desc="شماره تماس و اطلاعات واریز در صفحه کارفرما نشان داده می‌شود. هر کدام را خالی بگذارید، دیده نمی‌شود.">
+                <div className="grid sm:grid-cols-2 gap-3">
+                    {[['studio_phone', 'تلفن مجموعه', '02188776655'], ['pay_owner', 'نام صاحب حساب', ''], ['pay_card', 'شماره کارت', '6037 9911 2233 4455'], ['pay_iban', 'شماره شبا', 'IR...']].map(([k, l, ph]) => (
+                        <label key={k} className="text-sm text-slate-700 dark:text-slate-300">{l}<input value={s[k] || ''} onChange={e => set(k, e.target.value)} placeholder={ph} dir={k === 'pay_owner' ? undefined : 'ltr'} className="mt-1 w-full glass-field border-2 p-2.5 rounded-xl" /></label>
+                    ))}
+                </div>
+                <div className="mt-3 divide-y divide-violet-100 dark:divide-white/10">
+                    <Toggle label="نام و موبایل مدیر پروژه در صفحه کارفرما دیده شود" checked={isOn(s.portal_manager)} onChange={v => set('portal_manager', v)} />
+                    <Toggle label="همکاران یک رویداد شماره همدیگر را ببینند" checked={isOn(s.team_phones)} onChange={v => set('team_phones', v)} />
+                </div>
             </Section>
 
             <Section title="اعلان پیامکی" desc="سرویس کاوه‌نگار پشتیبانی می‌شود. حالت «آزمایشی» پیامک‌ها را فقط در گزارش ثبت می‌کند (برای تست بدون هزینه).">

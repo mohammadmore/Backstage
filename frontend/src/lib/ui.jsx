@@ -47,7 +47,7 @@ export const confirmDialog = ({ title = 'تایید', message = '', confirmText 
 
 /**
  * فرم چندفیلدی.
- * fields: [{ name, label, type: 'text'|'textarea'|'number'|'money'|'select', required, value, options:[{value,label}], placeholder }]
+ * fields: [{ name, label, type: 'text'|'textarea'|'number'|'money'|'select'|'date'|'datetime'|'checkbox'|'file', required, value, options:[{value,label}], placeholder }]
  * @returns {Promise<object|null>} مقادیر یا null در صورت انصراف
  */
 export const formDialog = ({ title, message = '', fields, confirmText = 'ثبت', cancelText = 'انصراف', danger = false }) =>
@@ -102,6 +102,8 @@ function Dialog({ d }) {
                 <span className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">{f.label}{f.required && <span className="text-red-500"> *</span>}</span>
                 {f.type === 'datetime' || f.type === 'date' ? (
                   <JalaliDatePicker dateOnly={f.type === 'date'} clearable={!f.required} value={values[f.name]} onChange={(v) => setValues((cur) => ({ ...cur, [f.name]: v }))} />
+                ) : f.type === 'file' ? (
+                  <input type="file" accept={f.accept} onChange={(e) => setValues({ ...values, [f.name]: e.target.files[0] || '' })} className={`${inputCls} text-sm`} />
                 ) : f.type === 'checkbox' ? (
                   <span className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!values[f.name]} onChange={(e) => setValues({ ...values, [f.name]: e.target.checked })} className="w-5 h-5 accent-violet-600" /> {f.hint}</span>
                 ) : f.type === 'textarea' ? (
@@ -142,8 +144,8 @@ export function UIHost() {
   return (
     <>
       <Fade show={!online}>
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[460] glass-ink rounded-full px-4 py-2 text-xs font-semibold shadow-lg" role="status">
-          ⚠ آفلاین هستید — آخرین اطلاعات ذخیره‌شده نمایش داده می‌شود و تغییرات تا اتصال مجدد ارسال نمی‌شوند.
+        <div className="fixed bottom-3 inset-x-3 sm:mx-auto sm:max-w-xl z-[460] glass-ink rounded-2xl px-4 py-2 text-xs font-semibold leading-relaxed shadow-lg text-center" role="status">
+          ⚠ آفلاین هستید — آخرین اطلاعات ذخیره‌شده را می‌بینید. تیک کارها، گزارش مشکل و پذیرش مهمان ذخیره و پس از وصل شدن فرستاده می‌شود.
         </div>
       </Fade>
       {/* نوار پیشرفت سراسری هنگام ذخیره */}

@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 if (!defined('EVENT_APP')) { http_response_code(403); exit; }
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 /**
  * مهاجرت نسخه‌بندی‌شده دیتابیس.
@@ -23,7 +23,7 @@ function run_migrations(): void
     }
     try {
         $version = (int)(q_val("SELECT v FROM schema_meta WHERE k = 'version'") ?? 0);
-        $steps = [1 => 'migration_1', 2 => 'migration_2', 3 => 'migration_3', 4 => 'migration_4', 5 => 'migration_5', 6 => 'migration_6', 7 => 'migration_7', 8 => 'migration_8'];
+        $steps = [1 => 'migration_1', 2 => 'migration_2', 3 => 'migration_3', 4 => 'migration_4', 5 => 'migration_5', 6 => 'migration_6', 7 => 'migration_7', 8 => 'migration_8', 9 => 'migration_9'];
         foreach ($steps as $v => $fn) {
             if ($version < $v) {
                 $fn($pdo);
@@ -267,4 +267,37 @@ function migration_7(PDO $pdo): void
         WHERE r.kind = 'overdue' AND r.ref REGEXP '^[0-9]+$' AND t.due_at IS NOT NULL");
     $pdo->exec("UPDATE IGNORE reminders_sent r JOIN events e ON e.id = CAST(SUBSTRING_INDEX(r.ref, ':', 1) AS UNSIGNED) SET r.ref = CONCAT(r.ref, ':', DATE_FORMAT(e.start_date, '%Y%m%d%H%i'))
         WHERE r.kind = 'dayb' AND r.ref REGEXP '^[0-9]+:[0-9]+$' AND e.start_date IS NOT NULL");
+}
+
+/**
+ * نسخه ۹: برنامه روز رویداد، تجهیزات، حضور نیروها، روزهای مرخصی، هزینه‌ها، اقساط، گفتگو و فایل با کارفرما،
+ * دعوت و نظرسنجی مهمان، پذیرش وظیفه و اعلان گوشی.
+ * زمان‌ها نسبت به شروع رویداد ذخیره می‌شوند تا با جابجایی تاریخ رویداد و در قالب‌ها درست بمانند.
+ */
+function migration_9(PDO $pdo): void
+{
+    $T = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS `event_program` (`id` int(11) NOT NULL AUTO_INCREMENT, `event_id` int(11) NOT NULL, `offset_min` int(11) NOT NULL DEFAULT 0, `duration_min` int(11) DEFAULT NULL, `title` varchar(200) NOT NULL, `place` varchar(150) DEFAULT NULL, `note` varchar(500) DEFAULT NULL, `owner_id` int(11) DEFAULT NULL, `client_visible` tinyint(1) NOT NULL DEFAULT 0, `done_at` datetime DEFAULT NULL, PRIMARY KEY (`id`), KEY `idx_prog_event` (`event_id`, `offset_min`), KEY `idx_prog_owner` (`owner_id`)) $T");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS `event_equipment` (`id` int(11) NOT NULL AUTO_INCREMENT, `event_id` int(11) NOT NULL, `name` varchar(150) NOT NULL, `qty` int(11) NOT NULL DEFAULT 1, `note` varchar(255) DEFAULT NULL, `out_qty` int(11) DEFAULT NULL, `out_at` datetime DEFAULT NULL, `out_by` varchar(100) DEFAULT NULL, `back_qty` int(11) DEFAULT NULL, `back_at` datetime DEFAULT NULL, `back_by` varchar(100) DEFAULT NULL, PRIMARY KEY (`id`), KEY `idx_eq_event` (`event_id`)) $T");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS `event_members` (`event_id` int(11) NOT NULL, `user_id` int(11) NOT NULL, `call_offset_min` int(11) DEFAULT NULL, `note` varchar(255) DEFAULT NULL, `arrived_at` datetime DEFAULT NULL, PRIMARY KEY (`event_id`, `user_id`), KEY `idx_member_user` (`user_id`)) $T");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS `staff_busy` (`id` int(11) NOT NULL AUTO_INCREMENT, `user_id` int(11) NOT NULL, `from_date` date NOT NULL, `to_date` date NOT NULL, `reason` varchar(150) DEFAULT NULL, PRIMARY KEY (`id`), KEY `idx_busy_user` (`user_id`), KEY `idx_busy_dates` (`from_date`, `to_date`)) $T");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS `event_expenses` (`id` int(11) NOT NULL AUTO_INCREMENT, `event_id` int(11) NOT NULL, `title` varchar(200) NOT NULL, `vendor` varchar(150) DEFAULT NULL, `amount` decimal(15,2) NOT NULL, `due_date` date DEFAULT NULL, `paid_at` date DEFAULT NULL, `note` varchar(255) DEFAULT NULL, `created_by` varchar(100) DEFAULT NULL, `created_at` timestamp DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`id`), KEY `idx_exp_event` (`event_id`)) $T");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS `payment_plan` (`id` int(11) NOT NULL AUTO_INCREMENT, `event_id` int(11) NOT NULL, `title` varchar(150) NOT NULL, `amount` decimal(15,2) NOT NULL, `due_date` date NOT NULL, PRIMARY KEY (`id`), KEY `idx_plan_event` (`event_id`), KEY `idx_plan_due` (`due_date`)) $T");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS `portal_messages` (`id` int(11) NOT NULL AUTO_INCREMENT, `event_id` int(11) NOT NULL, `from_client` tinyint(1) NOT NULL, `kind` varchar(10) NOT NULL DEFAULT 'message', `author` varchar(100) DEFAULT NULL, `body` text NOT NULL, `created_at` timestamp DEFAULT CURRENT_TIMESTAMP, `seen_at` datetime DEFAULT NULL, PRIMARY KEY (`id`), KEY `idx_pm_event` (`event_id`)) $T");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS `push_subscriptions` (`id` int(11) NOT NULL AUTO_INCREMENT, `user_id` int(11) NOT NULL, `endpoint` text NOT NULL, `endpoint_hash` char(64) NOT NULL, `p256dh` varchar(120) NOT NULL, `auth` varchar(40) NOT NULL, `created_at` timestamp DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`id`), UNIQUE KEY `uniq_push` (`endpoint_hash`), KEY `idx_push_user` (`user_id`)) $T");
+
+    try_exec($pdo, 'ALTER TABLE `events` ADD COLUMN `contact_phone` varchar(20) DEFAULT NULL');
+    try_exec($pdo, 'ALTER TABLE `events` ADD COLUMN `client_notified_hash` varchar(64) DEFAULT NULL');
+    try_exec($pdo, 'ALTER TABLE `events` ADD COLUMN `invoice_last_hash` varchar(64) DEFAULT NULL');
+    try_exec($pdo, 'ALTER TABLE `events` ADD COLUMN `portal_guests` tinyint(1) NOT NULL DEFAULT 0');
+    try_exec($pdo, 'ALTER TABLE `attachments` ADD COLUMN `client_visible` tinyint(1) NOT NULL DEFAULT 0');
+    try_exec($pdo, 'ALTER TABLE `attachments` ADD COLUMN `from_client` tinyint(1) NOT NULL DEFAULT 0');
+    foreach (['`rsvp` varchar(5) DEFAULT NULL', '`rsvp_note` varchar(255) DEFAULT NULL', '`rsvp_at` datetime DEFAULT NULL', '`invited_at` datetime DEFAULT NULL',
+        '`survey_score` tinyint(1) DEFAULT NULL', '`survey_comment` varchar(1000) DEFAULT NULL', '`survey_at` datetime DEFAULT NULL', '`survey_sent_at` datetime DEFAULT NULL'] as $c) try_exec($pdo, "ALTER TABLE `guests` ADD COLUMN $c");
+    // پاسخ فقط تا وقتی معتبر است که همان نفر متصدی باشد (accept_by = assignee_id)
+    try_exec($pdo, 'ALTER TABLE `event_tasks` ADD COLUMN `accept_state` varchar(10) DEFAULT NULL');
+    try_exec($pdo, 'ALTER TABLE `event_tasks` ADD COLUMN `accept_note` varchar(255) DEFAULT NULL');
+    try_exec($pdo, 'ALTER TABLE `event_tasks` ADD COLUMN `accept_by` int(11) DEFAULT NULL');
+    // کارهایی که از قبل محول شده‌اند پذیرفته‌شده به حساب می‌آیند
+    $pdo->exec("UPDATE event_tasks SET accept_state = 'accepted', accept_by = assignee_id WHERE assignee_id IS NOT NULL AND accept_state IS NULL");
 }

@@ -100,10 +100,11 @@ export function FeesPanel({ eventId, fees, tasks, staff, fin, canEdit, reload })
                     </li>
                 ))}
             </ul>
-            <div className="grid grid-cols-3 gap-3 text-center">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                 <div className="glass-soft border rounded-2xl p-3"><div className="text-xs text-slate-500 dark:text-slate-400">مبلغ فاکتور</div><b className="text-slate-800 dark:text-white" dir="ltr">{formatMoney(fin.total)}</b></div>
                 <div className="glass-soft border rounded-2xl p-3"><div className="text-xs text-slate-500 dark:text-slate-400">دستمزدها</div><b className="text-slate-800 dark:text-white" dir="ltr">{formatMoney(fin.fees)}</b></div>
-                <div className="bg-grad rounded-2xl p-3 text-white"><div className="text-xs text-white/85">سود ناخالص</div><b dir="ltr">{formatMoney(fin.profit)}</b></div>
+                <div className="glass-soft border rounded-2xl p-3"><div className="text-xs text-slate-500 dark:text-slate-400">هزینه‌ها</div><b className="text-slate-800 dark:text-white" dir="ltr">{formatMoney(fin.expenses)}</b></div>
+                <div className="bg-grad rounded-2xl p-3 text-white"><div className="text-xs text-white/85">سود</div><b dir="ltr">{formatMoney(fin.profit)}</b></div>
             </div>
         </section>
     );
@@ -123,7 +124,7 @@ export function PortalPanel({ ev, fin, reload }) {
     return (
         <section className={card} aria-labelledby="portal-h">
             <h2 id="portal-h" className="font-bold text-lg text-slate-800 dark:text-white mb-1">پورتال کارفرما</h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">لینک امن و فقط‌خواندنی: پیش‌فاکتور، پرداخت‌ها و پیشرفت کار، با امکان تایید آنلاین. اطلاعات تیم نمایش داده نمی‌شود.</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">لینک امن بدون نیاز به ورود: پیش‌فاکتور و تایید آن، اقساط، مراحل کار، برنامه، فایل‌ها و گفتگو. وظایف و اطلاعات تیم نمایش داده نمی‌شود.</p>
             {ev.client_approved_at && (
                 <div className={`text-sm mb-3 ${ev.approval_outdated ? 'glass-soft border border-amber-300 dark:border-amber-700 rounded-xl p-3 text-amber-800 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'}`}>
                     <p className="font-semibold">{ev.approval_outdated ? '⚠ فاکتور پس از تایید کارفرما تغییر کرده است.' : '✓ تایید کارفرما:'} {ev.client_approved_name} — {toJalaliDate(ev.client_approved_at)}{ev.client_note ? ` («${ev.client_note}»)` : ''}</p>

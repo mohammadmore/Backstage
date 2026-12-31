@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, apiUpload, apiUrl } from '../lib/api';
 import { toast, confirmDialog } from '../lib/ui';
-import { toPersianNum, toJalaliDateTime, fileSize } from '../lib/utils';
+import { toPersianNum, toJalaliDateTime, fileSize, isOn } from '../lib/utils';
 import { Icons } from './Icons';
 
 const ACCEPT = '.pdf,.jpg,.jpeg,.png,.webp,.gif,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.dwg';
@@ -35,6 +35,7 @@ export default function ExtrasPanel({ eventId, taskId = null, tasks = [], curren
         if (await api('add_note', { event_id: eventId, task_id: taskId || noteTask || null, body: note.trim() })) { setNote(''); changed(); }
     };
     const delFile = async (a) => { if (await confirmDialog({ title: 'حذف فایل', message: `«${a.orig_name}» حذف شود؟`, confirmText: 'حذف', danger: true })) { if (await api('delete_attachment', { id: a.id })) changed(); } };
+    const share = async (a) => { if (await api('share_attachment', { id: a.id, visible: !isOn(a.client_visible) })) { toast(isOn(a.client_visible) ? 'فایل از صفحه کارفرما برداشته شد.' : 'فایل در صفحه کارفرما دیده می‌شود.'); changed(); } };
     const delNote = async (n) => { if (await confirmDialog({ title: 'حذف یادداشت', message: 'این یادداشت حذف شود؟', confirmText: 'حذف', danger: true })) { if (await api('delete_note', { id: n.id })) changed(); } };
 
     if (!data) return <p className="text-sm text-slate-500 py-6 text-center pulse-text">در حال بارگذاری...</p>;
@@ -71,6 +72,7 @@ export default function ExtrasPanel({ eventId, taskId = null, tasks = [], curren
                                 <a href={apiUrl('download_attachment', { id: a.id })} className="font-semibold text-sm text-violet-700 dark:text-violet-300 hover:underline break-all">{a.orig_name}</a>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400">{fileSize(a.size)} · {a.uploaded_by} · <bdi>{toJalaliDateTime(a.created_at)}</bdi>{!taskId && a.task_title && <> · وظیفه «{a.task_title}»</>}</p>
                             </div>
+                            {data.level === 'manage' && !isOn(a.from_client) && <button type="button" aria-pressed={isOn(a.client_visible)} onClick={() => share(a)} className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap ${isOn(a.client_visible) ? 'bg-emerald-600 text-white border-transparent' : 'glass text-slate-600 dark:text-slate-300'}`}>{isOn(a.client_visible) ? '✓ کارفرما می‌بیند' : 'نمایش به کارفرما'}</button>}
                             {canDel(a.uploader_id) && <button type="button" onClick={() => delFile(a)} className="p-2 text-red-500 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20" aria-label={`حذف ${a.orig_name}`}><Icons.Trash /></button>}
                         </li>
                     ))}

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useBranding } from '../lib/branding';
 import { SlideGroup, Fade } from '../lib/motion';
 import { createPortal } from 'react-dom';
-import { api } from '../lib/api';
+import { api, apiUpload } from '../lib/api';
 import { toPersianNum, toJalaliDate, toJalaliDateTime, parseDate, isOn, safeJson, exportToCSV, formatMoney, statusInfo, isClosed, EVENT_STATUS, TIMINGS, detectPhase } from '../lib/utils';
 import { toast, confirmDialog, formDialog } from '../lib/ui';
 import { Icons } from '../components/Icons';
@@ -14,19 +14,24 @@ import { NumInput, CommitNumInput } from '../components/NumInput';
 import { serviceUnit, needsQty, isOverdue, dueLabel, ROLE_LABELS } from '../lib/utils';
 import GuestsTab from './GuestsTab';
 import ExtrasPanel, { TaskExtrasModal } from '../components/ExtrasPanel';
-import { PaymentsPanel, FeesPanel, PortalPanel, RatingsPanel, duplicateEvent } from './EventExtras';
+import { PaymentsPanel, FeesPanel, RatingsPanel, duplicateEvent } from './EventExtras';
+import { PlanPanel, ExpensesPanel } from './Costs';
+import DayTab from './DayTab';
+import ClientTab from './ClientTab';
 
 export const DETAIL_TABS = [
     { id: 'operations', label: 'فازهای عملیاتی' },
     { id: 'finance', label: 'فاکتور' },
+    { id: 'client', label: 'کارفرما' },
     { id: 'team', label: 'تخصیص‌ها' },
+    { id: 'day', label: 'روز رویداد' },
     { id: 'guests', label: 'مهمانان' },
     { id: 'files', label: 'فایل‌ها و یادداشت‌ها' },
     { id: 'logs', label: 'گزارشات زنده' },
 ];
 
 // قالب مهمان، متصدی و پرداخت ندارد
-const TPL_TABS = ['operations', 'finance', 'logs'];
+const TPL_TABS = ['operations', 'finance', 'day', 'logs'];
 
 const card = 'glass rounded-3xl border';
 const iconBtn = 'p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-white/60 dark:hover:bg-white/10';
@@ -153,9 +158,10 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
     const total = subTotal - discount + taxAmount;
     const deposit = Number(data.fin?.paid) || 0;
     const isTpl = isOn(ev.is_template);
-    const tab = isTpl && !TPL_TABS.includes(tabProp) ? 'operations' : tabProp;
     const access = data.access || { tasks: true, finance: true, admin: true };
+    const tab = (isTpl && !TPL_TABS.includes(tabProp)) || (tabProp === 'client' && !access.finance) ? 'operations' : tabProp;
     const busyMap = data.conflicts?.busy || {};
+    const awayMap = data.conflicts?.away || {};
     const conflicts = data.conflicts || { venue: [], staff: [] };
     const remaining = total - deposit;
     const tbdCount = services.filter(s => s.frozen_price === null || s.frozen_price === undefined).length;
@@ -186,7 +192,7 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
 
     const staffOptions = (currentId) => (
         <>
-            {assignable.map(s => <option key={s.id} value={s.id}>{toPersianNum(s.full_name)} {isOn(s.is_shadow) ? '(📞)' : ''}{busyMap[s.id] && s.id != currentId ? ` — ⚠ هم‌زمان در «${busyMap[s.id][0]}»` : ''}</option>)}
+            {assignable.map(s => <option key={s.id} value={s.id}>{toPersianNum(s.full_name)} {isOn(s.is_shadow) ? '(📞)' : ''}{busyMap[s.id] && s.id != currentId ? ` — ⚠ هم‌زمان در «${busyMap[s.id][0]}»` : ''}{awayMap[s.id] ? ` — ⚠ نیست (${awayMap[s.id]})` : ''}</option>)}
             {currentId && !staff.some(s => s.id == currentId) && <option value={currentId}>(کاربر حذف‌شده)</option>}
         </>
     );
@@ -198,8 +204,8 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
     };
     const reportIssue = async (t) => {
         if (isOn(t.has_issue)) return apiCall('update_task', { task_id: t.id, has_issue: false }, 'مانع برطرف شد.');
-        const v = await formDialog({ title: 'گزارش مانع', message: `وظیفه: «${t.title}»`, fields: [{ name: 'note', label: 'دلیل توقف کار', type: 'textarea', required: true }], confirmText: 'ثبت مانع', danger: true });
-        if (v) apiCall('update_task', { task_id: t.id, has_issue: true, issue_note: v.note }, 'مانع ثبت شد.');
+        const v = await formDialog({ title: 'گزارش مانع', message: `وظیفه: «${t.title}»`, fields: [{ name: 'note', label: 'دلیل توقف کار', type: 'textarea', required: true }, { name: 'photo', label: 'عکس (اختیاری)', type: 'file', accept: 'image/*' }], confirmText: 'ثبت مانع', danger: true });
+        if (v && await apiCall('update_task', { task_id: t.id, has_issue: true, issue_note: v.note }, 'مانع ثبت شد.') && v.photo) { await apiUpload('upload_attachment', { event_id: eventId, task_id: t.id }, v.photo); loadData(); }
     };
     const timingOptions = TIMINGS.map(x => ({ value: x, label: x }));
     const addQuickTask = async () => {
@@ -376,9 +382,9 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
 
             {(conflicts.venue.length > 0 || conflicts.staff.length > 0) && (
                 <div className="mb-5 rounded-2xl border border-red-300 dark:border-red-800 bg-red-50/80 dark:bg-red-900/20 p-4 text-sm text-red-800 dark:text-red-200" role="alert">
-                    <b className="block mb-1">⚠ تداخل زمانی با رویدادهای دیگر</b>
+                    <b className="block mb-1">⚠ تداخل زمانی</b>
                     {conflicts.venue.map(c => <div key={'v' + c.event_id}>مکان «{toPersianNum(c.venue_name)}» هم‌زمان برای «{toPersianNum(c.title)}» رزرو شده است.</div>)}
-                    {conflicts.staff.map(c => <div key={'s' + c.user_id}>«{toPersianNum(c.full_name)}» هم‌زمان در {c.events.map(e => `«${toPersianNum(e)}»`).join('، ')} وظیفه دارد.</div>)}
+                    {conflicts.staff.map(c => <div key={'s' + c.user_id}>«{toPersianNum(c.full_name)}» {c.events.length > 0 && <>هم‌زمان در {c.events.map(e => `«${toPersianNum(e)}»`).join('، ')} وظیفه دارد{c.away ? ' و ' : '.'}</>}{c.away && `در این تاریخ در دسترس نیست (${toPersianNum(c.away)}).`}</div>)}
                 </div>
             )}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
@@ -406,8 +412,8 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
             </div>
 
             <SlideGroup className="flex gap-1 mb-5 border-b-2 border-violet-200/60 dark:border-white/10 overflow-x-auto custom-scroll" indicatorClass="bg-grad rounded-t-xl" role="tablist">
-                {DETAIL_TABS.filter(t => !isTpl || TPL_TABS.includes(t.id)).map(t => (
-                    <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => onTabChange(t.id)} className={`px-5 py-2.5 rounded-t-xl font-semibold whitespace-nowrap transition-colors duration-300 ${tab === t.id ? 'text-white' : 'text-slate-600 dark:text-slate-400 hover:bg-white/60 dark:hover:bg-white/10'}`}>{t.label}{t.id === 'team' && delegations.length > 0 ? ` (${toPersianNum(delegations.length)})` : ''}{t.id === 'guests' && Number(data.guest_stats?.total) > 0 ? ` (${toPersianNum(data.guest_stats.checked_in || 0)}/${toPersianNum(data.guest_stats.total)})` : ''}</button>
+                {DETAIL_TABS.filter(t => (!isTpl || TPL_TABS.includes(t.id)) && (t.id !== 'client' || access.finance)).map(t => (
+                    <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => onTabChange(t.id)} className={`px-5 py-2.5 rounded-t-xl font-semibold whitespace-nowrap transition-colors duration-300 ${tab === t.id ? 'text-white' : 'text-slate-600 dark:text-slate-400 hover:bg-white/60 dark:hover:bg-white/10'}`}>{t.label}{t.id === 'client' && data.unread_messages > 0 && <span className="mr-1.5 text-[10px] bg-red-500 text-white px-1.5 py-0.5 rounded-full">{toPersianNum(data.unread_messages)}</span>}{t.id === 'team' && delegations.length > 0 ? ` (${toPersianNum(delegations.length)})` : ''}{t.id === 'guests' && Number(data.guest_stats?.total) > 0 ? ` (${toPersianNum(data.guest_stats.checked_in || 0)}/${toPersianNum(data.guest_stats.total)})` : ''}</button>
                 ))}
             </SlideGroup>
 
@@ -452,6 +458,8 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
                                                     {t.role_tag && <span className="text-xs text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-grad-soft">@{toPersianNum(t.role_tag)}</span>}
                                                     {locked && <span className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/40 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800 inline-flex items-center gap-1"><Icons.Lock /> منتظر: {toPersianNum(t.dep_title)}</span>}
                                                     {hasIssue && <span className="text-xs text-red-700 bg-red-100 px-2 py-0.5 rounded-md border border-red-200">مانع: {toPersianNum(t.issue_note)}</span>}
+                                                    {t.accept_state === 'declined' && !done && <span className="text-xs text-red-700 bg-red-100 px-2 py-0.5 rounded-md border border-red-200">نمی‌تواند: {toPersianNum(t.accept_note)}</span>}
+                                                    {t.assignee_id && !t.accept_state && !done && !isTpl && <span className="text-xs text-slate-500 dark:text-slate-400 px-2 py-0.5 rounded-md border glass-soft">هنوز نپذیرفته</span>}
                                                     {t.due_at && !done && <span className={`text-xs px-2 py-0.5 rounded-md border inline-flex items-center gap-1 ${isOverdue(t) ? 'text-red-700 bg-red-50 border-red-300 dark:bg-red-900/30 dark:text-red-300 font-semibold' : 'text-slate-600 dark:text-slate-300 glass-soft'}`} title={toJalaliDateTime(t.due_at)}><Icons.Clock /> {isOverdue(t) ? 'عقب‌افتاده: ' : 'موعد: '}{dueLabel(t.due_at)}</span>}
                                                     <button type="button" hidden={isTpl} onClick={() => setExtrasTask(t)} className="text-xs px-2 py-0.5 rounded-md border glass-soft text-slate-600 dark:text-slate-300 hover:border-violet-400" aria-label={`فایل‌ها و یادداشت‌های «${t.title}»`}>📎 {toPersianNum(Number(t.attach_count) || 0)} · 💬 {toPersianNum(Number(t.note_count) || 0)}</button>
                                                 </div>
@@ -581,8 +589,9 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
             {tab === 'finance' && !isTpl && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mt-5">
                     <PaymentsPanel eventId={eventId} payments={data.payments || []} fin={data.fin} canEdit={access.finance} reload={loadData} />
+                    {access.finance && <PlanPanel eventId={eventId} plan={data.plan || []} fin={data.fin} canEdit reload={loadData} />}
+                    {access.finance && <ExpensesPanel eventId={eventId} expenses={data.expenses || []} fin={data.fin} canEdit reload={loadData} />}
                     <FeesPanel eventId={eventId} fees={data.fees || []} tasks={tasks} staff={staff} fin={data.fin} canEdit={access.finance} reload={loadData} />
-                    {access.finance && <div className="lg:col-span-2"><PortalPanel ev={ev} fin={data.fin} reload={loadData} /></div>}
                 </div>
             )}
 
@@ -651,6 +660,10 @@ export default function EventDetail({ eventId, onBack, md, user, tab: tabProp = 
             )}
 
             {tab === 'team' && <div className="mt-5"><RatingsPanel ev={ev} tasks={tasks} staff={staff} ratings={data.ratings || []} canEdit={access.tasks} reload={loadData} /></div>}
+
+            {tab === 'day' && <DayTab data={data} assignable={assignable} canEdit={access.tasks} isTpl={isTpl} currentUserId={user?.id} reload={loadData} />}
+
+            {tab === 'client' && <ClientTab ev={ev} fin={data.fin} org={(md?.organizations || []).find(o => o.id == ev.org_id)} reload={loadData} onOpenFiles={() => onTabChange('files')} />}
 
             {tab === 'guests' && <GuestsTab eventId={eventId} eventTitle={ev.title} />}
 

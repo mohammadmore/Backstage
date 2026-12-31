@@ -217,3 +217,13 @@ export const fileSize = (n) => {
 
 /** تبدیل تاریخ Date به YYYY-MM-DD */
 export const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+const pad = (n) => String(n).padStart(2, '0');
+/** ساعت «۱۷:۳۰» */
+export const hm = (v) => { const d = parseDate(v); return d ? toPersianNum(`${pad(d.getHours())}:${pad(d.getMinutes())}`) : ''; };
+export const isToday = (v) => { const d = parseDate(v); return !!d && ymd(d) === ymd(new Date()); };
+/** ساعت، و اگر روزش با روز رویداد فرق دارد تاریخ هم */
+export const dayTime = (v, eventStart) => { const d = parseDate(v), s = parseDate(eventStart); return d ? (s && ymd(s) === ymd(d) ? hm(v) : `${toJalaliDate(v)}، ${hm(v)}`) : ''; };
+/** «۳۰ دقیقه پیش از شروع» برای قالب‌ها که تاریخ ندارند */
+export const offsetLabel = (min) => { const m = Number(min), a = Math.abs(m), h = Math.floor(a / 60); return m === 0 ? 'هم‌زمان با شروع' : toPersianNum([h ? `${h} ساعت` : '', a % 60 ? `${a % 60} دقیقه` : ''].filter(Boolean).join(' و ')) + (m < 0 ? ' پیش از شروع' : ' پس از شروع'); };
+export const telHref = (p) => `tel:${String(p).replace(/[^\d+]/g, '')}`;

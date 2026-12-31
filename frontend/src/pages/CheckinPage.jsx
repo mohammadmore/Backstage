@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { api } from '../lib/api';
-import { toPersianNum, matches } from '../lib/utils';
+import { apiQueued, usePending, cancelPending } from '../lib/offline';
+import { toPersianNum, matches, hm } from '../lib/utils';
 import { Icons } from '../components/Icons';
 
 /**
@@ -9,7 +10,10 @@ import { Icons } from '../components/Icons';
  * در دسترس مدیران رویداد و همکارانی که در رویداد وظیفه دارند.
  */
 export default function CheckinPage({ eventId, onBack }) {
-    const [data, setData] = useState(null);
+    const [raw, setData] = useState(null);
+    // پذیرش‌های در صف آفلاین روی فهرست نشانده می‌شود
+    const waiting = usePending().filter(p => p.action === 'guest_checkin' && p.body.event_id == eventId);
+    const data = raw && { ...raw, guests: raw.guests.map(g => { const p = waiting.find(x => x.body.guest_id == g.id); return p ? { ...g, queued: true, checked_in_at: p.body.undo ? null : g.checked_in_at || new Date(p.at) } : g; }) };
     const [loadError, setLoadError] = useState('');
     const [scanning, setScanning] = useState(false);
     const [result, setResult] = useState(null); // {kind: ok|already|error, guest?, message?}
@@ -24,7 +28,7 @@ export default function CheckinPage({ eventId, onBack }) {
     const load = async () => { const r = await api('get_guests', null, { event_id: eventId }, { silent: true, onError: (status, msg) => setLoadError(status === 0 ? 'ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید.' : msg || 'فهرست مهمانان باز نشد.') });
         if (r) { setLoadError(''); setData(r); }
     };
-    useEffect(() => { load(); return () => stop(); }, [eventId]);
+    useEffect(() => { load(); window.addEventListener('evm-synced', load); return () => { stop(); window.removeEventListener('evm-synced', load); }; }, [eventId]);
 
     const feedback = (kind) => {
         try { navigator.vibrate && navigator.vibrate(kind === 'ok' ? 80 : [60, 60, 60]); } catch (e) { /* */ }
@@ -38,8 +42,20 @@ export default function CheckinPage({ eventId, onBack }) {
         if (busyRef.current) return;
         busyRef.current = true;
         let status = 0, message = '';
-        const r = await api('guest_checkin', { event_id: eventId, ...payload }, {}, { silent: true, onError: (s, m) => { status = s; message = m; } });
+        const onError = (s, m) => { status = s; message = m; };
+        const code = payload.token && String(payload.token).trim().replace(/^EVG:/, '');
+        const known = dataRef.current?.guests.find(g => (code ? g.qr_token === code : g.id == payload.guest_id));
+        if (known && known.queued && known.checked_in_at) { busyRef.current = false; setResult({ kind: 'already', guest: known }); return feedback('warn'); }
+        const r = known
+            ? await apiQueued('guest_checkin', { event_id: eventId, guest_id: known.id }, { key: `guest-${known.id}`, label: `پذیرش ${known.full_name}`, silent: true, onError })
+            : await api('guest_checkin', { event_id: eventId, ...payload }, {}, { silent: true, timeout: 12000, onError });
         busyRef.current = false;
+        if (r && r.queued) {
+            // روی فهرست ذخیره‌شده هم اگر قبلاً پذیرش شده، دوباره ثبت نمی‌شود
+            if (known.checked_in_at) cancelPending(`guest-${known.id}`);
+            setResult({ kind: known.checked_in_at ? 'already' : 'ok', guest: known, queued: true });
+            return feedback(known.checked_in_at ? 'warn' : 'ok');
+        }
         if (r) { setResult({ kind: r.status === 'already' ? 'already' : 'ok', guest: r.guest }); feedback(r.status === 'already' ? 'warn' : 'ok'); load(); }
         else {
             // قطعی شبکه نباید «کد نامعتبر» دیده شود؛ مهمان واقعی پشت در می‌ماند
@@ -50,6 +66,15 @@ export default function CheckinPage({ eventId, onBack }) {
             feedback('error');
         }
     };
+
+    const undo = async (g) => {
+        if (cancelPending(`guest-${g.id}`)) { setResult(null); return; }
+        const r = await apiQueued('guest_checkin', { event_id: eventId, guest_id: g.id, undo: true }, { key: `guest-${g.id}`, label: `لغو پذیرش ${g.full_name}` });
+        if (r) { setResult({ kind: 'undone', guest: g }); if (!r.queued) load(); }
+    };
+    // حلقه دوربین با اولین رندر ساخته می‌شود و باید همیشه آخرین فهرست را ببیند
+    const dataRef = useRef(null);
+    dataRef.current = data;
 
     const onCode = (text) => {
         const now = Date.now();
@@ -97,7 +122,7 @@ export default function CheckinPage({ eventId, onBack }) {
         tick();
     };
 
-    const R = { ok: 'bg-emerald-600', already: 'bg-amber-500', error: 'bg-red-600', offline: 'bg-slate-700' };
+    const R = { ok: 'bg-emerald-600', already: 'bg-amber-500', error: 'bg-red-600', offline: 'bg-slate-700', undone: 'bg-slate-700' };
     const blocked = data && data.can_checkin === false ? 'شما اجازه پذیرش مهمانان این رویداد را ندارید.' : !data && loadError;
     if (blocked) return (
         <div className="max-w-xl mx-auto py-16 text-center space-y-4">
@@ -119,6 +144,7 @@ export default function CheckinPage({ eventId, onBack }) {
                 <div className="text-left"><div className="text-xs text-slate-500 dark:text-slate-400">پذیرش‌شده</div><div className="font-bold text-lg text-slate-800 dark:text-white">{toPersianNum(checked)} / {toPersianNum(data.guests.length)}</div></div>
             </div>
             <h1 className="text-xl font-bold text-slate-800 dark:text-white">پذیرش مهمانان — {toPersianNum(data.event.title)}</h1>
+            {waiting.length > 0 && <p role="status" className="text-sm rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-900/30 text-sky-900 dark:text-sky-100 px-4 py-2.5">⏳ {toPersianNum(waiting.length)} پذیرش بدون اینترنت ثبت شده و خودکار فرستاده می‌شود. تا آن موقع ورودی‌های دیگر آن را نمی‌بینند.</p>}
 
             <div className="glass border rounded-3xl p-4">
                 {scanning ? (
@@ -136,12 +162,14 @@ export default function CheckinPage({ eventId, onBack }) {
 
             {result && (
                 <div className={`${R[result.kind]} text-white rounded-3xl p-5 slide-up`} role="status" aria-live="assertive">
-                    <div className="text-sm opacity-90">{result.kind === 'ok' ? 'خوش آمدید ✓' : result.kind === 'already' ? 'قبلاً پذیرش شده است' : result.kind === 'offline' ? 'اتصال برقرار نیست' : 'خطا'}</div>
+                    <div className="text-sm opacity-90">{result.kind === 'ok' ? 'خوش آمدید ✓' : result.kind === 'already' ? 'قبلاً پذیرش شده است' : result.kind === 'offline' ? 'اتصال برقرار نیست' : result.kind === 'undone' ? 'پذیرش لغو شد' : 'خطا'}</div>
                     {result.guest ? (
                         <>
                             <div className="text-2xl font-bold mt-1">{toPersianNum(result.guest.full_name)}</div>
                             <div className="text-sm opacity-90 mt-1">{[result.guest.category, result.guest.organization].filter(Boolean).join(' · ')}</div>
-                            {result.kind === 'already' && <div className="text-xs opacity-90 mt-2">توسط {result.guest.checked_in_by}</div>}
+                            {result.kind === 'already' && <div className="text-xs opacity-90 mt-2">{result.guest.checked_in_at && `ساعت ${hm(result.guest.checked_in_at)}`}{result.guest.checked_in_by && ` توسط ${result.guest.checked_in_by}`}</div>}
+                            {result.queued && <div className="text-xs opacity-90 mt-2">بدون اینترنت ثبت شد و پس از وصل شدن فرستاده می‌شود.</div>}
+                            {result.kind === 'ok' && <button type="button" onClick={() => undo(result.guest)} className="mt-3 bg-white/20 border border-white/40 px-4 py-2 rounded-xl text-sm font-semibold">اشتباه شد؛ لغو پذیرش</button>}
                         </>
                     ) : <div className="font-semibold mt-1">{result.message}</div>}
                 </div>
@@ -153,8 +181,8 @@ export default function CheckinPage({ eventId, onBack }) {
                 <ul className="mt-3 space-y-2">
                     {list.map(g => (
                         <li key={g.id} className="glass-soft border rounded-xl p-3 flex items-center justify-between gap-3">
-                            <span><b className="text-slate-800 dark:text-white">{toPersianNum(g.full_name)}</b> <span className="text-xs text-slate-500">{g.category}</span></span>
-                            {g.checked_in_at ? <span className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold">✓ پذیرش‌شده</span>
+                            <span><b className="text-slate-800 dark:text-white">{toPersianNum(g.full_name)}</b> <span className="text-xs text-slate-500">{[g.category, g.organization, g.rsvp === 'no' && 'گفته بود نمی‌آید'].filter(Boolean).join(' · ')}</span></span>
+                            {g.checked_in_at ? <span className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400 font-semibold whitespace-nowrap">✓ {hm(g.checked_in_at)}{g.queued && ' ⏳'}<button type="button" onClick={() => undo(g)} className="glass border px-2.5 py-1.5 rounded-lg text-slate-600 dark:text-slate-300">لغو</button></span>
                                 : <button type="button" onClick={() => checkin({ guest_id: g.id })} className="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-sm font-semibold">پذیرش</button>}
                         </li>
                     ))}

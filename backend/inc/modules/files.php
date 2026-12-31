@@ -12,6 +12,7 @@ $ROUTES += [
     'upload_attachment'   => ['h_upload_attachment', 'user', 'POST'],
     'download_attachment' => ['h_download_attachment', 'user', 'GET'],
     'delete_attachment'   => ['h_delete_attachment', 'user', 'POST'],
+    'share_attachment'    => ['h_share_attachment', 'planner', 'POST'],
     'add_note'            => ['h_add_note', 'user', 'POST'],
     'delete_note'         => ['h_delete_note', 'user', 'POST'],
 ];
@@ -51,7 +52,7 @@ function h_get_extras(array $in, array $user): array
     return [
         'level' => $level,
         'max_bytes' => max_attachment_bytes(),
-        'attachments' => q_all("SELECT a.id, a.task_id, a.orig_name, a.mime, a.size, a.uploaded_by, a.uploader_id, a.created_at, t.title AS task_title FROM attachments a LEFT JOIN event_tasks t ON t.id = a.task_id WHERE a.$where ORDER BY a.id DESC", $params),
+        'attachments' => q_all("SELECT a.id, a.task_id, a.orig_name, a.mime, a.size, a.uploaded_by, a.uploader_id, a.created_at, a.client_visible, a.from_client, t.title AS task_title FROM attachments a LEFT JOIN event_tasks t ON t.id = a.task_id WHERE a.$where ORDER BY a.id DESC", $params),
         'notes' => q_all("SELECT n.id, n.task_id, n.user_id, n.user_name, n.body, n.created_at, t.title AS task_title FROM notes n LEFT JOIN event_tasks t ON t.id = n.task_id WHERE n.$where ORDER BY n.id DESC", $params),
     ];
 }
@@ -63,6 +64,14 @@ function h_upload_attachment(array $in, array $user): array
     [, $level] = extras_access($user, $eventId, $taskId);
     if ($level === 'read') throw new ApiError('شما اجازه افزودن فایل ندارید.', 403);
     if ($taskId && !q_val('SELECT id FROM event_tasks WHERE id = ? AND event_id = ?', [$taskId, $eventId])) throw new ApiError('وظیفه انتخاب‌شده مربوط به این رویداد نیست.');
+    [$newId, $orig] = store_upload($eventId, $taskId, $user['full_name'], (int)$user['id'], false);
+    log_action($eventId, "فایل «{$orig}» پیوست شد.");
+    return ['success' => true, 'id' => $newId];
+}
+
+/** بررسی و ذخیره فایل ارسالی (همکار یا کارفرما)؛ خروجی: [شناسه، نام] */
+function store_upload(int $eventId, ?int $taskId, string $by, ?int $uploaderId, bool $fromClient): array
+{
     $f = $_FILES['file'] ?? null;
     if (!$f || !is_array($f) || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         $code = is_array($f) ? (int)$f['error'] : UPLOAD_ERR_NO_FILE;
@@ -77,10 +86,8 @@ function h_upload_attachment(array $in, array $user): array
     $dir = storage_dir('files');
     $stored = bin2hex(random_bytes(16)) . '.' . $ext;
     if (!move_uploaded_file($f['tmp_name'], $dir . '/' . $stored)) throw new ApiError('ذخیره فایل با خطا مواجه شد.', 500);
-    q('INSERT INTO attachments (event_id, task_id, stored_name, orig_name, mime, size, uploaded_by, uploader_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [$eventId, $taskId, $stored, $orig, ATTACH_TYPES[$ext], (int)$f['size'], $user['full_name'], $user['id']]);
-    $newId = (int)db()->lastInsertId();
-    log_action($eventId, "فایل «{$orig}» پیوست شد.");
-    return ['success' => true, 'id' => $newId];
+    q('INSERT INTO attachments (event_id, task_id, stored_name, orig_name, mime, size, uploaded_by, uploader_id, from_client) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [$eventId, $taskId, $stored, $orig, ATTACH_TYPES[$ext], (int)$f['size'], $by, $uploaderId, $fromClient ? 1 : 0]);
+    return [(int)db()->lastInsertId(), $orig];
 }
 
 function attachment_or_fail(array $user, int $id, bool $write): array
@@ -94,10 +101,14 @@ function attachment_or_fail(array $user, int $id, bool $write): array
 
 function h_download_attachment(array $in, array $user): array
 {
-    $a = attachment_or_fail($user, in_id($in, 'id', 'فایل'), false);
+    return send_attachment(attachment_or_fail($user, in_id($in, 'id', 'فایل'), false), !empty($in['inline']));
+}
+
+function send_attachment(array $a, bool $wantInline): array
+{
     $path = storage_dir('files') . '/' . basename($a['stored_name']);
     if (!is_file($path)) throw new ApiError('فایل روی سرور پیدا نشد.', 404);
-    $inline = !empty($in['inline']) && (str_starts_with((string)$a['mime'], 'image/') || $a['mime'] === 'application/pdf');
+    $inline = $wantInline && (str_starts_with((string)$a['mime'], 'image/') || $a['mime'] === 'application/pdf');
     header_remove('Content-Type');
     header('Content-Type: ' . ($a['mime'] ?: 'application/octet-stream'));
     header('Content-Length: ' . filesize($path));
@@ -106,6 +117,17 @@ function h_download_attachment(array $in, array $user): array
     header('Cache-Control: private, max-age=0');
     readfile($path);
     return ['__raw' => true];
+}
+
+/** نشان دادن یا پنهان کردن فایل در صفحه کارفرما */
+function h_share_attachment(array $in, array $user): array
+{
+    $a = q_one('SELECT * FROM attachments WHERE id = ?', [in_id($in, 'id', 'فایل')]) ?? throw new ApiError('فایل یافت نشد.', 404);
+    event_access($user, (int)$a['event_id'], 'tasks');
+    $on = in_bool($in, 'visible');
+    q('UPDATE attachments SET client_visible = ? WHERE id = ?', [$on ? 1 : 0, $a['id']]);
+    log_action((int)$a['event_id'], "فایل «{$a['orig_name']}» " . ($on ? 'برای کارفرما نمایش داده شد.' : 'از صفحه کارفرما برداشته شد.'));
+    return ['success' => true];
 }
 
 function h_delete_attachment(array $in, array $user): array
