@@ -448,6 +448,22 @@ function mb_label(int $bytes): string
     return rtrim(rtrim(number_format($bytes / 1048576, 1, '.', ''), '0'), '.') . ' مگابایت';
 }
 
+/** نشانی عمومی برنامه با / پایانی؛ cron نشانی را از آخرین باری که کاربر دفتری سایت را باز کرده می‌داند */
+function site_url(): string
+{
+    if (PHP_SAPI === 'cli') return (string)get_setting('site_url', '');
+    $host = (string)($_SERVER['HTTP_HOST'] ?? '');
+    if (!preg_match('/^[a-z0-9.-]+(:\d{1,5})?$/i', $host)) return (string)get_setting('site_url', '');
+    return (is_https() ? 'https' : 'http') . '://' . $host . rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/'))), '/') . '/';
+}
+
+/** فقط در درخواست کاربر دفتری صدا زده می‌شود؛ هدر Host درخواست‌های عمومی قابل اعتماد نیست */
+function remember_site_url(): void
+{
+    $u = site_url();
+    if ($u !== '' && $u !== get_setting('site_url', '')) set_setting('site_url', $u);
+}
+
 function client_ip(): string
 {
     return substr((string)($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0'), 0, 45);
@@ -688,4 +704,5 @@ function log_action(int $eventId, string $text): void
 function notify(int $userId, string $msg, string $type = 'info', ?int $refId = null): void
 {
     q('INSERT INTO notifications (user_id, message, type, ref_id) VALUES (?, ?, ?, ?)', [$userId, $msg, $type, $refId]);
+    $GLOBALS['__push_pending'][] = [$userId, $msg, $type, $refId]; // پس از پاسخ به گوشی هم فرستاده می‌شود
 }

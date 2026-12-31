@@ -12,6 +12,7 @@ require __DIR__ . '/inc/bootstrap.php';
 require __DIR__ . '/inc/migrations.php';
 require __DIR__ . '/inc/access.php';
 require __DIR__ . '/inc/sms.php';
+require __DIR__ . '/inc/push.php';
 require __DIR__ . '/inc/totp.php';
 $ROUTES = [];
 foreach (glob(__DIR__ . '/inc/modules/*.php') as $__m) require $__m;
@@ -55,14 +56,47 @@ try {
     $byEvent = [];
     foreach ($over as $t) {
         $byEvent[(int)$t['event_id']][] = $t;
-        if ($t['assignee_id'] && once('overdue', $t['id'] . ':' . date('YmdHi', strtotime($t['due_at'])))) notify((int)$t['assignee_id'], "موعد وظیفه «{$t['title']}» در رویداد «{$t['event_title']}» گذشته است.", 'error', (int)$t['event_id']);
+        if ($t['assignee_id'] && once('overdue', $t['id'] . ':' . date('YmdHi', strtotime($t['due_at'])))) notify_people([(int)$t['assignee_id']], "موعد وظیفه «{$t['title']}» در رویداد «{$t['event_title']}» گذشته است.", 'error', (int)$t['event_id'], 'overdue');
     }
     foreach ($byEvent as $eid => $list) {
         if (once('overdue_digest', date('Y-m-d') . ':' . $eid)) notify_event_managers($eid, count($list) . " وظیفه در رویداد «{$list[0]['event_title']}» از موعد گذشته است.", 'issue', $eid);
     }
 
-    // ۳) پشتیبان‌گیری خودکار روزانه: فقط پس از موفقیت «انجام‌شده» ثبت می‌شود، پس اجرای ناموفق در نوبت بعدی cron تکرار می‌شود
+    // ۲-ب) اقساط: سه روز مانده به کارفرما، روز بعد از سررسید به کارفرما و مدیران
     $today = date('Y-m-d');
+    foreach (q_all("SELECT DISTINCT e.* FROM events e JOIN payment_plan p ON p.event_id = e.id WHERE e.is_template = 0 AND e.status <> 'cancelled' AND e.archived_at IS NULL AND p.due_date <= ?", [date('Y-m-d', strtotime('+3 days'))]) as $ev) {
+        $eid = (int)$ev['id'];
+        foreach (plan_rows($eid, (float)event_finance($eid, $ev)['paid']) as $p) {
+            if ($p['state'] === 'paid' || $p['due_date'] > date('Y-m-d', strtotime('+3 days'))) continue;
+            $late = $p['due_date'] < $today;
+            // قسطی که مدت‌ها از آن گذشته، با ثبت دیرهنگامش پیامک ناگهانی نمی‌سازد
+            if ($p['due_date'] < date('Y-m-d', strtotime('-14 days')) || !once($late ? 'planlate' : 'plansoon', $p['id'] . ':' . $p['due_date'])) continue;
+            $amount = number_format($p['remaining']) . ' تومان';
+            sms_to_client($ev, ($late ? 'یادآوری: سررسید' : 'سررسید') . " «{$p['title']}» رویداد «{$ev['title']}» " . jalali_date($p['due_date']) . ($late ? ' بود' : ' است') . ". مبلغ مانده: {$amount}.");
+            if ($late) notify_event_managers($eid, "سررسید قسط «{$p['title']}» در رویداد «{$ev['title']}» گذشته و {$amount} آن مانده است.", 'issue', $eid);
+        }
+    }
+
+    // ۲-پ) پیش‌فاکتوری که پس از دیده یا تایید شدن تغییر کرده: وقتی دو نوبت پشت سر هم ثابت ماند (ویرایش تمام شده) به کارفرما خبر داده می‌شود
+    if (sms_enabled('client')) {
+        foreach (q_all("SELECT * FROM events WHERE is_template = 0 AND archived_at IS NULL AND portal_token IS NOT NULL AND contact_phone <> '' AND COALESCE(client_notified_hash, client_approved_hash) IS NOT NULL AND status NOT IN " . CLOSED_STATUS_SQL) as $ev) {
+            $hash = invoice_hash((int)$ev['id'], $ev);
+            $stable = $hash === $ev['invoice_last_hash'];
+            if (!$stable) q('UPDATE events SET invoice_last_hash = ? WHERE id = ?', [$hash, $ev['id']]);
+            $known = [(string)$ev['client_notified_hash'], (string)$ev['client_approved_hash']];
+            if (!$stable || in_array($hash, $known, true) || event_finance((int)$ev['id'], $ev)['tbd'] > 0) continue;
+            q('UPDATE events SET client_notified_hash = ? WHERE id = ?', [$hash, $ev['id']]);
+            sms_to_client($ev, "پیش‌فاکتور رویداد «{$ev['title']}» تغییر کرده است. لطفاً نسخه جدید را ببینید و تایید کنید.", true);
+        }
+    }
+
+    // ۲-ت) تجهیزاتی که یک روز پس از پایان رویداد هنوز برنگشته‌اند
+    foreach (q_all("SELECT e.id, e.title, COUNT(*) AS n FROM events e JOIN event_equipment q ON q.event_id = e.id AND q.out_at IS NOT NULL AND q.back_at IS NULL
+        WHERE e.is_template = 0 AND e.archived_at IS NULL AND COALESCE(e.end_date, e.start_date) < (NOW() - INTERVAL 1 DAY) GROUP BY e.id, e.title") as $r) {
+        if (once('equip', (string)$r['id'])) notify_event_managers((int)$r['id'], "{$r['n']} قلم از تجهیزات رویداد «{$r['title']}» هنوز برنگشته است.", 'issue', (int)$r['id']);
+    }
+
+    // ۳) پشتیبان‌گیری خودکار روزانه: فقط پس از موفقیت «انجام‌شده» ثبت می‌شود، پس اجرای ناموفق در نوبت بعدی cron تکرار می‌شود
     if (get_setting('backup_auto', '0') === '1' && !q_val("SELECT ref FROM reminders_sent WHERE kind = 'backup' AND ref = ?", [$today])) {
         try {
             $out('backup: ' . backup_make());
@@ -88,8 +122,9 @@ try {
     }
 
     // ۴) ارسال پیامک‌های صف
-    $sent = sms_process_queue(100);
+    $sent = sms_process_queue(300); // دعوت‌نامه‌ها ممکن است چند صد پیامک باشند
     if ($sent) $out("sms sent: $sent");
+    push_flush();
 
     // پاکسازی سوابق قدیمی
     q('DELETE FROM reminders_sent WHERE created_at < (NOW() - INTERVAL 60 DAY)');

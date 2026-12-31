@@ -14,6 +14,10 @@ $ROUTES += [
     'delete_guest'   => ['h_delete_guest', 'planner', 'POST'],
     'import_guests'  => ['h_import_guests', 'planner', 'POST'],
     'guest_checkin'  => ['h_guest_checkin', 'user', 'POST'],
+    'send_invites'   => ['h_send_invites', 'planner', 'POST'],
+    'invite_view'    => ['h_invite_view', 'public', 'GET'],
+    'invite_rsvp'    => ['h_invite_rsvp', 'public', 'POST'],
+    'invite_survey'  => ['h_invite_survey', 'public', 'POST'],
 ];
 
 /** دسترسی به مهمانان: manage=true برای ویرایش لیست */
@@ -35,13 +39,14 @@ function h_get_guests(array $in, array $user): array
     $canManage = can_event($user, $ev, 'tasks');
     $canCheckin = $canManage || is_event_member((int)$user['id'], $eventId);
     // همکاران پذیرش تلفن مهمانان را نمی‌بینند
-    $cols = 'id, full_name, organization, category, checked_in_at, checked_in_by' . ($canCheckin ? ', qr_token' : '') . ($canManage ? ', phone' : '');
+    $cols = 'id, full_name, organization, category, checked_in_at, checked_in_by' . ($canCheckin ? ', qr_token' : '') . ($canManage ? ', phone, rsvp_note, invited_at, survey_score, survey_comment, survey_sent_at' : '') . ', rsvp';
     return [
         'event' => ['id' => $eventId, 'title' => $ev['title'], 'start_date' => $ev['start_date']],
         'can_manage' => $canManage,
         'can_checkin' => $canCheckin,
         'guests' => q_all("SELECT $cols FROM guests WHERE event_id = ? ORDER BY full_name", [$eventId]),
         'categories' => GUEST_CATEGORIES,
+        'sms_ready' => $canManage && sms_provider() !== 'none',
     ];
 }
 
@@ -142,11 +147,93 @@ function h_guest_checkin(array $in, array $user): array
         return ['success' => true, 'guest' => ['id' => (int)$g['id'], 'full_name' => $g['full_name'], 'category' => $g['category']], 'status' => 'undone'];
     }
     // شرط «هنوز پذیرش نشده» داخل خود UPDATE است؛ پس اگر دو ورودی هم‌زمان یک کارت را بخوانند فقط یکی پذیرش می‌کند
-    $ok = q('UPDATE guests SET checked_in_at = NOW(), checked_in_by = ? WHERE id = ? AND checked_in_at IS NULL', [$user['full_name'], $g['id']])->rowCount() === 1;
+    // پذیرشی که بدون اینترنت انجام شده با زمان واقعی خودش ثبت می‌شود
+    $ago = in_int($in, 'ago_sec', 0, 172800, 'زمان پذیرش') ?? 0;
+    $ok = q('UPDATE guests SET checked_in_at = (NOW() - INTERVAL ? SECOND), checked_in_by = ? WHERE id = ? AND checked_in_at IS NULL', [$ago, $user['full_name'], $g['id']])->rowCount() === 1;
     $g = q_one('SELECT * FROM guests WHERE id = ?', [$g['id']]) ?? $g;
     return [
         'success' => true,
         'status' => $ok ? 'ok' : 'already',
         'guest' => ['id' => (int)$g['id'], 'full_name' => $g['full_name'], 'category' => $g['category'], 'organization' => $g['organization'], 'checked_in_at' => $g['checked_in_at'], 'checked_in_by' => $g['checked_in_by']],
     ];
+}
+
+// ---------- دعوت دیجیتال، اعلام حضور و نظرسنجی ----------
+/**
+ * پیامک دعوت یا نظرسنجی. فقط به کسانی که هنوز نگرفته‌اند، مگر مهمان مشخص انتخاب شده باشد.
+ * kind: invite | survey
+ */
+function h_send_invites(array $in, array $user): array
+{
+    $eventId = in_id($in, 'event_id', 'رویداد');
+    $ev = guest_event_access($user, $eventId, true);
+    $survey = ($in['kind'] ?? '') === 'survey';
+    if (sms_provider() === 'none') throw new ApiError('سرویس پیامک در تنظیمات غیرفعال است. می‌توانید لینک هر مهمان را کپی کنید.');
+    if ($ev['status'] === 'cancelled') throw new ApiError('این رویداد لغو شده است.');
+    if ($survey && !($ev['start_date'] && strtotime($ev['start_date']) < time())) throw new ApiError('نظرسنجی پس از شروع رویداد فرستاده می‌شود.');
+    $one = in_int($in, 'guest_id', 1, null, 'مهمان');
+    $col = $survey ? 'survey_sent_at' : 'invited_at';
+    $rows = $one ? q_all('SELECT * FROM guests WHERE event_id = ? AND id = ?', [$eventId, $one])
+        : q_all("SELECT * FROM guests WHERE event_id = ? AND $col IS NULL" . ($survey ? ' AND checked_in_at IS NOT NULL AND survey_at IS NULL' : " AND (rsvp IS NULL OR rsvp <> 'no')") . ' ORDER BY id LIMIT 2000', [$eventId]);
+    remember_site_url();
+    $venue = $ev['venue_id'] ? (string)q_val('SELECT name FROM venues WHERE id = ?', [$ev['venue_id']]) : '';
+    $sent = 0; $noPhone = 0;
+    foreach ($rows as $g) {
+        $link = site_url() . '#/invite/' . $g['qr_token'];
+        $msg = $survey
+            ? "{$g['full_name']} عزیز، از حضور شما در «{$ev['title']}» سپاسگزاریم. نظر شما در یک دقیقه:\n{$link}"
+            : "{$g['full_name']} عزیز، به «{$ev['title']}» دعوت شده‌اید." . ($ev['start_date'] ? "\nزمان: " . jalali_datetime($ev['start_date']) : '') . ($venue !== '' ? "\nمکان: {$venue}" : '') . "\nکارت ورود و اعلام حضور:\n{$link}";
+        if (!sms_queue($g['phone'], $msg)) { $noPhone++; continue; }
+        q("UPDATE guests SET $col = NOW() WHERE id = ?", [$g['id']]);
+        $sent++;
+    }
+    if ($sent) log_action($eventId, ($survey ? 'نظرسنجی' : 'دعوت‌نامه') . " برای {$sent} مهمان در صف پیامک قرار گرفت.");
+    return ['success' => true, 'sent' => $sent, 'no_phone' => $noPhone];
+}
+
+/** مهمان و رویداد از روی لینک دعوت؛ تلاش‌های نامعتبر مثل پورتال محدود می‌شوند */
+function invite_or_fail($token): array
+{
+    $token = is_string($token) ? $token : '';
+    $ip = client_ip();
+    if ((int)q_val("SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND username = '#portal' AND created_at > (NOW() - INTERVAL 15 MINUTE)", [$ip]) >= 20) throw new ApiError('تعداد درخواست‌های نامعتبر زیاد است. کمی بعد دوباره تلاش کنید.', 429);
+    $g = preg_match('/^[a-f0-9]{24}$/', $token) ? q_one('SELECT g.*, e.title AS event_title, e.status AS event_status, e.start_date, e.end_date, v.name AS venue_name, v.address AS venue_address, v.gps_link AS venue_gps
+        FROM guests g JOIN events e ON e.id = g.event_id LEFT JOIN venues v ON v.id = e.venue_id WHERE g.qr_token = ?', [$token]) : null;
+    if (!$g) {
+        q("INSERT INTO login_attempts (ip, username) VALUES (?, '#portal')", [$ip]);
+        throw new ApiError('این دعوت‌نامه معتبر نیست یا حذف شده است.', 404);
+    }
+    $w = event_window($g['start_date'], $g['end_date']);
+    $g['started'] = $w !== null && time() >= $w[0];
+    $g['over'] = $g['event_status'] === 'completed' || ($w !== null && time() > $w[1]);
+    return $g;
+}
+
+function h_invite_view(array $in): array
+{
+    $g = invite_or_fail($in['token'] ?? '');
+    return [
+        'guest' => ['full_name' => $g['full_name'], 'category' => $g['category'], 'organization' => $g['organization'], 'rsvp' => $g['rsvp'], 'rsvp_note' => $g['rsvp_note'], 'checked_in' => $g['checked_in_at'] !== null, 'survey_score' => $g['survey_score'], 'survey_comment' => $g['survey_comment']],
+        'event' => ['title' => $g['event_title'], 'start_date' => $g['start_date'], 'end_date' => $g['end_date'], 'cancelled' => $g['event_status'] === 'cancelled', 'started' => $g['started'], 'over' => $g['over'], 'venue_name' => $g['venue_name'], 'venue_address' => $g['venue_address'], 'venue_gps' => $g['venue_gps']],
+    ];
+}
+
+function h_invite_rsvp(array $in): array
+{
+    $g = invite_or_fail($in['token'] ?? '');
+    $a = $in['answer'] ?? '';
+    if (!in_array($a, ['yes', 'no'], true)) throw new ApiError('پاسخ نامعتبر است.');
+    if ($g['event_status'] === 'cancelled') throw new ApiError('این رویداد لغو شده است.', 409);
+    if ($g['over'] || $g['checked_in_at'] !== null) throw new ApiError('زمان اعلام حضور گذشته است.', 409);
+    q('UPDATE guests SET rsvp = ?, rsvp_note = ?, rsvp_at = NOW() WHERE id = ?', [$a, in_str($in, 'note', 255, false, 'توضیح') ?: null, $g['id']]);
+    return ['success' => true];
+}
+
+function h_invite_survey(array $in): array
+{
+    $g = invite_or_fail($in['token'] ?? '');
+    if (!$g['started'] || $g['event_status'] === 'cancelled') throw new ApiError('نظرسنجی پس از برگزاری رویداد باز می‌شود.', 409);
+    $score = in_int($in, 'score', 1, 5, 'امتیاز') ?? throw new ApiError('امتیاز را انتخاب کنید.');
+    q('UPDATE guests SET survey_score = ?, survey_comment = ?, survey_at = NOW() WHERE id = ?', [$score, in_str($in, 'comment', 1000, false, 'نظر') ?: null, $g['id']]);
+    return ['success' => true];
 }

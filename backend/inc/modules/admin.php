@@ -77,6 +77,8 @@ const SETTING_KEYS = [
     'sms_provider' => ['none', 'kavenegar', 'log'],
     'sms_sender' => 'str', 'sms_signature' => 'str', 'sms_api_key' => 'secret',
     'sms_on_assign' => 'bool', 'sms_on_issue' => 'bool', 'sms_on_delegation' => 'bool', 'sms_on_reminder' => 'bool', 'sms_on_portal' => 'bool',
+    'sms_on_unlock' => 'bool', 'sms_on_change' => 'bool', 'sms_on_overdue' => 'bool', 'sms_on_client' => 'bool',
+    'studio_phone' => 'str', 'pay_card' => 'str', 'pay_iban' => 'str', 'pay_owner' => 'str', 'portal_manager' => 'bool', 'team_phones' => 'bool',
     'reminder_hour' => 'hour',
     'backup_auto' => 'bool', 'backup_files' => 'bool', 'backup_keep' => 'int',
     'archive_after_days' => 'days',
@@ -109,7 +111,9 @@ function h_get_settings(): array
     $out['backup_dir'] = backup_dir();
     $out['backup_keep'] = $out['backup_keep'] ?? '7';
     $out['archive_after_days'] = $out['archive_after_days'] ?? '0';
+    $out['team_phones'] = $out['team_phones'] ?? '1';
     $out['sms_events'] = SMS_EVENTS;
+    remember_site_url();
     $out['cron_last_run'] = get_setting('cron_last_run', null);
     $out['cron_command'] = cron_command();
     $out['curl'] = function_exists('curl_init');
@@ -136,6 +140,8 @@ function h_save_settings(array $in, array $user): array
             continue;
         }
         elseif ($type === 'secret') { $v = trim((string)$v); if ($v === '' || str_starts_with($v, '••••')) continue; if (mb_strlen($v) > 200) throw new ApiError('کلید API بیش از حد طولانی است.'); }
+        elseif ($k === 'studio_phone') $v = in_phone($in, $k, 'تلفن مجموعه');
+        elseif ($k === 'pay_iban') $v = in_iban($in, $k, 'شماره شبا');
         else $v = in_str($in, $k, 100);
         // مدیری که خودش ۲FA ندارد نمی‌تواند آن را برای همه اجباری کند (قفل شدن حساب)
         if ($k === 'twofa_mode' && $v === 'required_office' && !$user['totp_enabled']) throw new ApiError('ابتدا ورود دومرحله‌ای را برای حساب خودتان فعال کنید، سپس آن را برای همه اجباری کنید.');
@@ -213,7 +219,8 @@ function backup_dir(): string { return storage_dir('backups'); }
 
 /** فقط جداول خود برنامه بازیابی می‌شوند؛ دیتابیس ممکن است با برنامه دیگری مشترک باشد */
 const BACKUP_TABLES = ['schema_meta', 'users', 'organizations', 'venues', 'categories', 'services', 'event_logs', 'events', 'event_services', 'event_tasks',
-    'delegations', 'notifications', 'settings', 'payments', 'event_staff_fees', 'ratings', 'attachments', 'notes', 'guests', 'sms_queue', 'reminders_sent'];
+    'delegations', 'notifications', 'settings', 'payments', 'event_staff_fees', 'ratings', 'attachments', 'notes', 'guests', 'sms_queue', 'reminders_sent',
+    'event_program', 'event_equipment', 'event_members', 'staff_busy', 'event_expenses', 'payment_plan', 'portal_messages', 'push_subscriptions'];
 const BACKUP_SQL_END = 'SET FOREIGN_KEY_CHECKS=1;';
 
 /** پوشه‌های فایل: نام داخل پشتیبان => [مسیر واقعی، الگوی نام مجاز] */

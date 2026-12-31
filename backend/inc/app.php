@@ -16,6 +16,7 @@ require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/migrations.php';
 require __DIR__ . '/access.php';
 require __DIR__ . '/sms.php';
+require __DIR__ . '/push.php';
 require __DIR__ . '/totp.php';
 require __DIR__ . '/install.php';
 
@@ -148,10 +149,12 @@ try {
 
     foreach ($pendingDeletes as $p) delete_upload($p);
 
-    // ارسال پیامک‌های صف‌شده پس از پاسخ به کاربر (کاربر منتظر سرویس پیامک نمی‌ماند)
-    if (!empty($GLOBALS['__sms_pending'])) {
+    // پیامک‌های صف‌شده و اعلان گوشی پس از پاسخ به کاربر فرستاده می‌شوند (کاربر منتظر نمی‌ماند)
+    if (!empty($GLOBALS['__sms_pending']) || push_has_work()) {
         if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
-        try { sms_process_queue(10); } catch (Throwable $e) { error_log('[sms] ' . $e->getMessage()); }
+        elseif (function_exists('litespeed_finish_request')) litespeed_finish_request();
+        try { push_flush(); } catch (Throwable $e) { error_log('[push] ' . $e->getMessage()); }
+        try { if (!empty($GLOBALS['__sms_pending'])) sms_process_queue(10); } catch (Throwable $e) { error_log('[sms] ' . $e->getMessage()); }
     }
 } catch (ApiError $e) {
     if (db_in_tx()) db()->rollBack();
@@ -662,6 +665,8 @@ function delete_user(int $id, string $roleSql): void
     foreach ($dels as $d) q("UPDATE notifications SET is_read = 1 WHERE type = 'delegation' AND ref_id = ?", [$d['id']]);
     q("UPDATE delegations SET status = 'cancelled' WHERE status = 'pending' AND (from_user_id = ? OR to_user_id = ?)", [$id, $id]);
     q('DELETE FROM notifications WHERE user_id = ?', [$id]);
+    foreach (['staff_busy', 'push_subscriptions', 'event_members'] as $t) q("DELETE FROM `$t` WHERE user_id = ?", [$id]);
+    q('UPDATE event_program SET owner_id = NULL WHERE owner_id = ?', [$id]);
     q('UPDATE events SET manager_id = NULL WHERE manager_id = ?', [$id]);
     q('DELETE FROM users WHERE id = ?', [$id]);
     delete_after_success($u['avatar']);
@@ -865,6 +870,16 @@ function h_update_event_details(array $in, array $user): array
     if ((int)$ev['manager_id'] !== (int)$managerId) $changes[] = 'مدیر پروژه';
     $newTotal = event_finance($eventId, $ev)['total'];
     if (abs($newTotal - $oldTotal) >= 0.01) $changes[] = 'مبلغ نهایی فاکتور ' . money_change($oldTotal, $newTotal);
+    // تیم و کارفرما باید از زمان یا مکان تازه خبردار شوند
+    $moved = $ev['start_date'] !== $start || $ev['end_date'] !== $end;
+    if (($moved || (int)$ev['venue_id'] !== (int)$venueId) && empty($ev['is_template']) && !in_array($ev['status'], ['cancelled', 'completed'], true)) {
+        $news = [];
+        if ($moved) $news[] = $start ? 'زمان تازه: ' . jalali_datetime($start) . ($end ? ' تا ' . (substr($end, 0, 10) === substr($start, 0, 10) ? to_fa_digits(substr($end, 11, 5)) : jalali_datetime($end)) : '') : 'زمان هنوز مشخص نیست';
+        if ((int)$ev['venue_id'] !== (int)$venueId) $news[] = 'مکان تازه: ' . ($venueId ? (string)q_val('SELECT name FROM venues WHERE id = ?', [$venueId]) : 'هنوز مشخص نیست');
+        $msg = "رویداد «{$title}» تغییر کرد. " . implode('، ', $news) . '.';
+        notify_people(event_people($eventId), $msg, 'issue', $eventId, 'change');
+        sms_to_client($ev, $msg);
+    }
     log_action($eventId, $changes ? 'اطلاعات پایه رویداد ویرایش شد: ' . implode('، ', $changes) . '.' : 'اطلاعات پایه رویداد بدون تغییر ذخیره شد.');
     $pdo->commit();
     return ['success' => true, 'kept_rows' => $kept];
@@ -913,7 +928,7 @@ function h_get_event_detail(array $in, array $user): array
     $out = [
         'event' => $event,
         'access' => ['tasks' => $canTasks, 'finance' => $canFin, 'admin' => $user['is_admin']],
-        'tasks' => q_all('SELECT t.*, u.avatar AS assignee_avatar, u.full_name AS assignee_name, p.title AS dep_title, p.is_done AS dep_done,
+        'tasks' => q_all('SELECT t.*, IF(t.accept_by = t.assignee_id, t.accept_state, NULL) AS accept_state, u.avatar AS assignee_avatar, u.full_name AS assignee_name, p.title AS dep_title, p.is_done AS dep_done,
                 (SELECT COUNT(*) FROM attachments a WHERE a.task_id = t.id) AS attach_count,
                 (SELECT COUNT(*) FROM notes n WHERE n.task_id = t.id) AS note_count
             FROM event_tasks t LEFT JOIN users u ON t.assignee_id = u.id LEFT JOIN event_tasks p ON p.id = t.depends_on_id WHERE t.event_id = ? ORDER BY t.id ASC', [$eventId]),
@@ -926,7 +941,13 @@ function h_get_event_detail(array $in, array $user): array
         'conflicts' => event_conflicts($eventId),
         'fin' => event_finance($eventId, $event),
         'guest_stats' => q_one('SELECT COUNT(*) AS total, SUM(checked_in_at IS NOT NULL) AS checked_in FROM guests WHERE event_id = ?', [$eventId]),
+        'program' => program_rows([$event])[$eventId] ?? [],
+        'equipment' => q_all('SELECT * FROM event_equipment WHERE event_id = ? ORDER BY id', [$eventId]),
+        'members' => member_rows($event),
+        'expenses' => $canFin ? q_all('SELECT * FROM event_expenses WHERE event_id = ? ORDER BY id', [$eventId]) : [],
+        'unread_messages' => (int)q_val('SELECT COUNT(*) FROM portal_messages WHERE event_id = ? AND from_client = 1 AND seen_at IS NULL', [$eventId]),
     ];
+    $out['plan'] = $canFin ? plan_rows($eventId, (float)$out['fin']['paid']) : [];
     return $out;
 }
 
@@ -943,9 +964,7 @@ function h_update_event_status(array $in, array $user): array
     // با لغو رویداد، کارهایش از داشبورد همکاران برداشته می‌شود؛ پس متصدی‌ها باید خبردار شوند
     if ($status === 'cancelled' || $ev['status'] === 'cancelled') {
         $msg = $status === 'cancelled' ? "رویداد «{$ev['title']}» لغو شد و کارهای آن دیگر لازم نیست." : "رویداد «{$ev['title']}» دوباره فعال شد و کارهای آن در داشبورد شماست.";
-        foreach (q_all('SELECT DISTINCT assignee_id FROM event_tasks WHERE event_id = ? AND assignee_id IS NOT NULL AND is_done = 0', [$eventId]) as $r) {
-            if ((int)$r['assignee_id'] !== (int)$user['id']) notify((int)$r['assignee_id'], $msg, $status === 'cancelled' ? 'error' : 'info', $eventId);
-        }
+        notify_people(event_people($eventId), $msg, $status === 'cancelled' ? 'error' : 'info', $eventId, 'change');
     }
     log_action($eventId, 'وضعیت رویداد از «' . (EVENT_STATUSES[$ev['status']] ?? $ev['status']) . '» به «' . EVENT_STATUSES[$status] . '» تغییر یافت.');
     $pdo->commit();
@@ -958,30 +977,30 @@ function h_update_event_status(array $in, array $user): array
 /** وظایف کاربر جاری (فقط وظایف خودش؛ وضعیت پیش‌نیاز از سمت سرور محاسبه می‌شود) */
 function h_get_my_tasks(array $in, array $user): array
 {
-    $rows = q_all('SELECT t.id, t.event_id, t.title, t.role_tag, t.timing_tag, t.is_done, t.has_issue, t.issue_note, t.depends_on_id, t.due_at, es.service_name, p.title AS dep_title, p.is_done AS dep_done,
+    $me = (int)$user['id'];
+    $tasks = q_all('SELECT t.id, t.event_id, t.title, t.role_tag, t.timing_tag, t.is_done, t.has_issue, t.issue_note, t.depends_on_id, t.due_at, IF(t.accept_by = t.assignee_id, t.accept_state, NULL) AS accept_state, es.service_name, p.title AS dep_title, p.is_done AS dep_done,
             (SELECT COUNT(*) FROM attachments a WHERE a.task_id = t.id) AS attach_count, (SELECT COUNT(*) FROM notes n WHERE n.task_id = t.id) AS note_count,
-            e.title AS event_title, e.start_date, e.end_date, e.status AS event_status, v.name AS venue_name, v.address AS venue_address, v.gps_link AS venue_gps, o.logo AS org_logo,
             (SELECT COUNT(*) FROM delegations d WHERE d.task_id = t.id AND d.status = \'pending\') AS pending_delegation
         FROM event_tasks t
         JOIN events e ON e.id = t.event_id
-        LEFT JOIN venues v ON v.id = e.venue_id
-        LEFT JOIN organizations o ON o.id = e.org_id
         LEFT JOIN event_tasks p ON p.id = t.depends_on_id
         LEFT JOIN event_services es ON es.id = t.event_service_id
         WHERE t.assignee_id = ? AND e.is_template = 0 AND e.archived_at IS NULL AND e.status <> \'cancelled\'
-        ORDER BY e.id DESC, t.id ASC', [$user['id']]);
+        ORDER BY t.id ASC', [$me]);
+    // کسی که وظیفه ندارد ولی مسئول بخشی از برنامه است یا ساعت حضور دارد هم رویداد را می‌بیند
+    $events = q_all('SELECT e.id, e.title, e.start_date, e.end_date, e.status, v.name AS venue_name, v.address AS venue_address, v.gps_link AS venue_gps, o.logo AS org_logo, m.full_name AS manager_name, m.phone AS manager_phone, f.amount AS my_fee, f.paid_at AS my_fee_paid_at
+        FROM events e LEFT JOIN venues v ON v.id = e.venue_id LEFT JOIN organizations o ON o.id = e.org_id LEFT JOIN users m ON m.id = e.manager_id
+        LEFT JOIN event_staff_fees f ON f.event_id = e.id AND f.user_id = ? AND f.amount > 0
+        WHERE e.is_template = 0 AND e.archived_at IS NULL AND e.status <> \'cancelled\' AND e.id IN (SELECT event_id FROM event_tasks WHERE assignee_id = ?
+            UNION SELECT event_id FROM event_members WHERE user_id = ? UNION SELECT event_id FROM event_program WHERE owner_id = ?)
+        ORDER BY e.id DESC', [$me, $me, $me, $me]);
     $groups = [];
-    foreach ($rows as $r) {
-        $eid = (int)$r['event_id'];
-        if (!isset($groups[$eid])) {
-            $groups[$eid] = ['event' => [
-                'id' => $eid, 'title' => $r['event_title'], 'start_date' => $r['start_date'], 'end_date' => $r['end_date'],
-                'status' => $r['event_status'], 'venue_name' => $r['venue_name'], 'venue_address' => $r['venue_address'], 'venue_gps' => $r['venue_gps'], 'org_logo' => $r['org_logo'],
-            ], 'tasks' => []];
-        }
-        foreach (['event_title', 'start_date', 'end_date', 'event_status', 'venue_name', 'venue_address', 'venue_gps', 'org_logo'] as $k) unset($r[$k]);
-        $groups[$eid]['tasks'][] = $r;
+    $extra = my_event_extras($events, $me);
+    foreach ($events as $ev) {
+        $id = (int)$ev['id'];
+        $groups[$id] = ['event' => ['id' => $id] + $ev, 'tasks' => []] + $extra[$id];
     }
+    foreach ($tasks as $t) if (isset($groups[(int)$t['event_id']])) $groups[(int)$t['event_id']]['tasks'][] = $t;
     return array_values($groups);
 }
 
@@ -1021,8 +1040,10 @@ function h_update_task(array $in, array $user): array
         if ($done && $task['depends_on_id'] && (int)$task['dep_done'] !== 1) {
             throw new ApiError("این تسک قفل است و باید منتظر انجام پیش‌نیاز آن («{$task['dep_title']}») باشید!");
         }
-        q('UPDATE event_tasks SET is_done = ? WHERE id = ?', [$done ? 1 : 0, $task['id']]);
+        // صف آفلاین گوشی ممکن است همان تیک را دوباره بفرستد؛ بدون تغییر، نه گزارشی ثبت می‌شود نه خبری می‌رود
+        if (q('UPDATE event_tasks SET is_done = ? WHERE id = ? AND is_done <> ?', [$done ? 1 : 0, $task['id'], $done ? 1 : 0])->rowCount() === 0) return ['success' => true];
         log_action($eventId, $done ? "وظیفه «{$title}» انجام شد." : "وظیفه «{$title}» از حالت انجام‌شده خارج شد.");
+        if ($done && empty($ev['is_template']) && $ev['status'] !== 'cancelled') notify_unlocked((int)$task['id'], $eventId, $title);
     } elseif (array_key_exists('has_issue', $in)) {
         $has = in_bool($in, 'has_issue');
         $note = $has ? in_str($in, 'issue_note', 1000, true, 'شرح مانع') : null;
@@ -1132,6 +1153,7 @@ function h_delete_task(array $in, array $user): array
     event_access($user, (int)$task['event_id'], 'tasks');
     $pdo = db();
     $pdo->beginTransaction();
+    if ((int)$task['is_done'] !== 1) notify_unlocked((int)$task['id'], (int)$task['event_id'], $task['title'] . ' (حذف‌شده)');
     delete_task_row((int)$task['id']);
     log_action((int)$task['event_id'], "وظیفه «{$task['title']}» حذف شد.");
     $pdo->commit();

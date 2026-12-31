@@ -58,6 +58,12 @@ function h_get_calendar(array $in, array $user): array
             $conf[(int)$b['id']][] = "«{$name}» هم‌زمان در «{$a['title']}»";
         }
     }
+    foreach ($rows as $r) {
+        if (in_array($r['status'], ['completed', 'cancelled'], true) || $r['archived_at']) continue;
+        [$f, $t] = $win[(int)$r['id']];
+        $away = staff_away($f, $t);
+        foreach ($staffByEvent[(int)$r['id']] ?? [] as $s) if (isset($away[$s['id']])) $conf[(int)$r['id']][] = "«{$s['name']}» در این تاریخ در دسترس نیست ({$away[$s['id']]})";
+    }
     foreach ($rows as &$r) {
         $r['can_open'] = can_event($user, $r + ['is_template' => 0], 'read');
         $r['staff'] = $staffByEvent[(int)$r['id']] ?? [];
@@ -118,9 +124,9 @@ function h_duplicate_event(array $in, array $user): array
 
     $pdo = db();
     $pdo->beginTransaction();
-    q("INSERT INTO events (title, event_type, org_id, contact_name, venue_id, guest_count, start_date, end_date, status, discount, tax_percent, manager_id, is_template)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)", [
-        $title, $src['event_type'], $asTemplate ? null : $src['org_id'], $asTemplate ? null : $src['contact_name'], $venueId, $guests, $start, $end,
+    q("INSERT INTO events (title, event_type, org_id, contact_name, contact_phone, venue_id, guest_count, start_date, end_date, status, discount, tax_percent, manager_id, is_template)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)", [
+        $title, $src['event_type'], $asTemplate ? null : $src['org_id'], $asTemplate ? null : $src['contact_name'], $asTemplate ? null : $src['contact_phone'], $venueId, $guests, $start, $end,
         $src['discount'], $src['tax_percent'], $managerId, $asTemplate ? 1 : 0,
     ]);
     $newId = (int)$pdo->lastInsertId();
@@ -144,6 +150,8 @@ function h_duplicate_event(array $in, array $user): array
     foreach ($tasks as $t) {
         if ($t['depends_on_id'] && isset($map[(int)$t['depends_on_id']])) q('UPDATE event_tasks SET depends_on_id = ? WHERE id = ?', [$map[(int)$t['depends_on_id']], $map[(int)$t['id']]]);
     }
+    q('INSERT INTO event_program (event_id, offset_min, duration_min, title, place, note, owner_id, client_visible) SELECT ?, offset_min, duration_min, title, place, note, ' . ($copyAssignees ? 'owner_id' : 'NULL') . ', client_visible FROM event_program WHERE event_id = ? ORDER BY id', [$newId, $srcId]);
+    q('INSERT INTO event_equipment (event_id, name, qty, note) SELECT ?, name, qty, note FROM event_equipment WHERE event_id = ? ORDER BY id', [$newId, $srcId]);
     // طول رویداد جدید ممکن است با مبدا فرق کند؛ موعدهای وابسته به پایان با آن هماهنگ می‌شوند
     recompute_due_dates($newId, $src['start_date'], $src['end_date']);
     log_action($newId, $asTemplate ? "قالب از روی رویداد «{$src['title']}» ساخته شد." : "پرونده از روی «{$src['title']}» کپی شد.");
@@ -176,7 +184,7 @@ function delete_event_cascade(int $id): void
     $pdo = db();
     $pdo->beginTransaction();
     try {
-        foreach (['event_services', 'event_tasks', 'event_logs', 'delegations', 'payments', 'event_staff_fees', 'ratings', 'attachments', 'notes', 'guests'] as $t) {
+        foreach (['event_services', 'event_tasks', 'event_logs', 'delegations', 'payments', 'event_staff_fees', 'ratings', 'attachments', 'notes', 'guests', 'event_program', 'event_equipment', 'event_members', 'event_expenses', 'payment_plan', 'portal_messages'] as $t) {
             q("DELETE FROM `$t` WHERE event_id = ?", [$id]);
         }
         q("DELETE FROM notifications WHERE type <> 'delegation' AND ref_id = ?", [$id]);

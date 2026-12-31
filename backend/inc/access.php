@@ -49,7 +49,8 @@ function assignable_sql(string $alias = ''): string
 /** آیا کاربر در این رویداد وظیفه‌ای دارد؟ (برای دسترسی کارمند به پذیرش مهمان و پیوست‌ها) */
 function is_event_member(int $userId, int $eventId): bool
 {
-    return (int)q_val('SELECT COUNT(*) FROM event_tasks WHERE event_id = ? AND assignee_id = ?', [$eventId, $userId]) > 0;
+    return (bool)q_val('SELECT EXISTS(SELECT 1 FROM event_tasks WHERE event_id = ? AND assignee_id = ?) OR EXISTS(SELECT 1 FROM event_members WHERE event_id = ? AND user_id = ?)
+        OR EXISTS(SELECT 1 FROM event_program WHERE event_id = ? AND owner_id = ?)', [$eventId, $userId, $eventId, $userId, $eventId, $userId]);
 }
 
 // ---------------------------------------------------------------
@@ -79,6 +80,37 @@ function notify_event_managers(int $eventId, string $msg, string $type = 'info',
         $ids = array_map('intval', array_column(q_all("SELECT id FROM users WHERE role IN ('" . implode("','", ADMIN_ROLES) . "') AND phone <> ''"), 'id'));
         if ($mgr) $ids[] = $mgr;
         foreach (array_unique($ids) as $uid) sms_to_user($uid, $msg);
+    }
+}
+
+/** اعلان (و پیامک، اگر روشن باشد) به چند نفر، بدون خود کسی که کار را انجام داده است */
+function notify_people(array $userIds, string $msg, string $type, int $eventId, ?string $smsKey = null): void
+{
+    $me = (int)(current_user()['id'] ?? 0);
+    foreach (array_unique(array_map('intval', $userIds)) as $uid) {
+        if (!$uid || $uid === $me) continue;
+        notify($uid, $msg, $type, $eventId);
+        if ($smsKey && sms_enabled($smsKey)) sms_to_user($uid, $msg);
+    }
+}
+
+/** همه کسانی که هنوز در این رویداد کاری دارند: متصدی کار باز، مسئول برنامه و اعضای حضور */
+function event_people(int $eventId): array
+{
+    return array_map('intval', array_column(q_all('SELECT assignee_id AS id FROM event_tasks WHERE event_id = ? AND assignee_id IS NOT NULL AND is_done = 0
+        UNION SELECT owner_id FROM event_program WHERE event_id = ? AND owner_id IS NOT NULL UNION SELECT user_id FROM event_members WHERE event_id = ?', [$eventId, $eventId, $eventId]), 'id'));
+}
+
+/** پیش‌نیاز انجام یا حذف شد: متصدی کارهایی که منتظرش بودند خبردار می‌شود */
+function notify_unlocked(int $taskId, int $eventId, string $doneTitle): void
+{
+    $by = [];
+    foreach (q_all('SELECT title, assignee_id FROM event_tasks WHERE depends_on_id = ? AND is_done = 0 AND assignee_id IS NOT NULL', [$taskId]) as $t) $by[(int)$t['assignee_id']][] = $t['title'];
+    if (!$by) return;
+    $ev = (string)q_val('SELECT title FROM events WHERE id = ?', [$eventId]);
+    foreach ($by as $uid => $titles) {
+        $what = count($titles) === 1 ? "«{$titles[0]}»" : count($titles) . ' کار شما';
+        notify_people([$uid], "نوبت شماست: پیش‌نیاز «{$doneTitle}» تمام شد و {$what} در رویداد «{$ev}» آماده شروع است.", 'success', $eventId, 'unlock');
     }
 }
 
@@ -147,11 +179,11 @@ function event_finance(int $eventId, ?array $ev = null): array
  */
 function events_finance(array $events): array
 {
-    $sums = ['event_services' => [], 'payments' => [], 'event_staff_fees' => []];
+    $sums = ['event_services' => [], 'payments' => [], 'event_staff_fees' => [], 'event_expenses' => []];
     foreach (array_chunk(array_map(fn($e) => (int)$e['id'], $events), 1000) as $ids) {
         $in = implode(',', $ids);
         foreach (q_all("SELECT event_id, COALESCE(SUM(frozen_price), 0) AS total, SUM(frozen_price IS NULL) AS tbd FROM event_services WHERE event_id IN ($in) GROUP BY event_id") as $r) $sums['event_services'][(int)$r['event_id']] = $r;
-        foreach (['payments', 'event_staff_fees'] as $t) {
+        foreach (['payments', 'event_staff_fees', 'event_expenses'] as $t) {
             foreach (q_all("SELECT event_id, COALESCE(SUM(amount), 0) AS total FROM `$t` WHERE event_id IN ($in) GROUP BY event_id") as $r) $sums[$t][(int)$r['event_id']] = $r;
         }
     }
@@ -165,9 +197,10 @@ function events_finance(array $events): array
         $total = round($sub - $discount + $tax);
         $paid = (float)($sums['payments'][$id]['total'] ?? 0);
         $fees = (float)($sums['event_staff_fees'][$id]['total'] ?? 0);
+        $expenses = (float)($sums['event_expenses'][$id]['total'] ?? 0);
         $out[$id] = [
             'subtotal' => $sub, 'discount' => $discount, 'tax' => round($tax), 'total' => $total,
-            'paid' => $paid, 'remaining' => $total - $paid, 'fees' => $fees, 'profit' => $total - $fees, 'tbd' => (int)($sums['event_services'][$id]['tbd'] ?? 0),
+            'paid' => $paid, 'remaining' => $total - $paid, 'fees' => $fees, 'expenses' => $expenses, 'profit' => $total - $fees - $expenses, 'tbd' => (int)($sums['event_services'][$id]['tbd'] ?? 0),
             'pay_status' => $total <= 0 ? 'none' : ($paid >= $total ? ($paid > $total ? 'over' : 'settled') : ($paid > 0 ? 'partial' : 'unpaid')),
         ];
     }
@@ -216,7 +249,7 @@ function event_window(?string $start, ?string $end): ?array
 function event_conflicts(int $eventId): array
 {
     $ev = q_one('SELECT id, status, venue_id, start_date, end_date FROM events WHERE id = ?', [$eventId]);
-    if (!$ev || $ev['status'] === 'cancelled' || !($w = event_window($ev['start_date'], $ev['end_date']))) return ['venue' => [], 'staff' => [], 'busy' => []];
+    if (!$ev || $ev['status'] === 'cancelled' || !($w = event_window($ev['start_date'], $ev['end_date']))) return ['venue' => [], 'staff' => [], 'busy' => (object)[], 'away' => (object)[]];
     $from = date('Y-m-d H:i:s', $w[0] - 12 * 3600); $to = date('Y-m-d H:i:s', $w[1]);
     $others = q_all("SELECT e.id, e.title, e.venue_id, e.start_date, e.end_date, v.name AS venue_name FROM events e LEFT JOIN venues v ON v.id = e.venue_id
         WHERE e.id <> ? AND e.is_template = 0 AND e.status NOT IN " . CLOSED_STATUS_SQL . " AND e.archived_at IS NULL AND e.start_date IS NOT NULL AND e.start_date < ? AND COALESCE(e.end_date, DATE_ADD(e.start_date, INTERVAL 12 HOUR)) > ?", [$eventId, $to, $from]);
@@ -236,7 +269,16 @@ function event_conflicts(int $eventId): array
     }
     $mine = array_map('intval', array_column(q_all('SELECT DISTINCT assignee_id FROM event_tasks WHERE event_id = ? AND assignee_id IS NOT NULL AND is_done = 0', [$eventId]), 'assignee_id'));
     $staff = [];
-    foreach ($mine as $uid) if (isset($busy[$uid])) $staff[] = ['user_id' => $uid, 'full_name' => (string)q_val('SELECT full_name FROM users WHERE id = ?', [$uid]), 'events' => array_values(array_unique($busy[$uid]))];
+    $away = staff_away($w[0], $w[1]);
+    foreach ($mine as $uid) if (isset($busy[$uid]) || isset($away[$uid])) $staff[] = ['user_id' => $uid, 'full_name' => (string)q_val('SELECT full_name FROM users WHERE id = ?', [$uid]), 'events' => array_values(array_unique($busy[$uid] ?? [])), 'away' => $away[$uid] ?? null];
     foreach ($busy as $k => $v) $busy[$k] = array_values(array_unique($v));
-    return ['venue' => $venue, 'staff' => $staff, 'busy' => (object)$busy];
+    return ['venue' => $venue, 'staff' => $staff, 'busy' => (object)$busy, 'away' => (object)$away];
+}
+
+/** همکارانی که در این بازه (timestamp) روز نبودن ثبت کرده‌اند: شناسه => دلیل */
+function staff_away(int $from, int $to): array
+{
+    $out = [];
+    foreach (q_all('SELECT user_id, reason FROM staff_busy WHERE from_date <= ? AND to_date >= ?', [date('Y-m-d', $to - 1), date('Y-m-d', $from)]) as $r) $out[(int)$r['user_id']] = (string)($r['reason'] ?: 'در دسترس نیست');
+    return $out;
 }

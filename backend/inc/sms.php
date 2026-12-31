@@ -12,7 +12,11 @@ const SMS_EVENTS = [
     'issue' => 'گزارش مانع (به مدیران)',
     'delegation' => 'نتیجه درخواست واگذاری',
     'reminder' => 'یادآوری روز قبل از رویداد',
-    'portal' => 'تایید پیش‌فاکتور توسط کارفرما (به مدیران)',
+    'portal' => 'تایید پیش‌فاکتور یا پیام کارفرما (به مدیران)',
+    'unlock' => 'آماده شدن کار پس از انجام پیش‌نیاز (به متصدی)',
+    'change' => 'تغییر زمان یا مکان، لغو رویداد و ساعت حضور (به همکاران)',
+    'overdue' => 'گذشتن موعد وظیفه (به متصدی)',
+    'client' => 'خبر به کارفرما: تغییر پیش‌فاکتور یا زمان، سررسید قسط و پاسخ پیام',
 ];
 
 function sms_provider(): string
@@ -48,6 +52,23 @@ function sms_to_user(int $userId, string $message): void
 {
     $phone = q_val('SELECT phone FROM users WHERE id = ?', [$userId]);
     sms_queue($phone ? (string)$phone : null, $message);
+}
+
+/**
+ * خبر به کارفرما همراه با لینک صفحه رویداد.
+ * بدون $force فقط وقتی فرستاده می‌شود که لینک قبلاً به کارفرما داده شده یا پیش‌فاکتور را تایید کرده باشد.
+ */
+function sms_to_client(array $ev, string $message, bool $force = false): bool
+{
+    if (!sms_enabled('client') || empty($ev['contact_phone']) || empty($ev['portal_token'])) return false;
+    if (!$force && empty($ev['client_notified_hash']) && empty($ev['client_approved_at'])) return false;
+    return sms_queue((string)$ev['contact_phone'], $message . portal_link_line($ev));
+}
+
+function portal_link_line(array $ev): string
+{
+    $url = site_url();
+    return $url !== '' ? "\n" . $url . '#/portal/' . $ev['portal_token'] : '';
 }
 
 /** ارسال واقعی یک پیامک؛ خروجی: [موفق؟, خطا] */
