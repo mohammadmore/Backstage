@@ -159,7 +159,7 @@ export default function ReportsPage({ user }) {
                         <Tile label="تعداد رویداد" value={toPersianNum(t.events)} sub={Object.entries(data.status).filter(([, n]) => n).map(([k, n]) => `${EVENT_STATUS[k]?.label || k}: ${toPersianNum(n)}`).join(' · ')} />
                         {fin && <Tile tone="grad" label="مبلغ کل فاکتورها (تومان)" value={short(t.revenue)} sub={t.tbd_rows ? `${toPersianNum(t.tbd_rows)} ردیف TBD محاسبه نشده` : ''} />}
                         {fin && <Tile label="دریافت‌شده" value={short(t.paid)} sub={`مانده طلب: ${short(t.outstanding)}`} />}
-                        {fin && <Tile label="سود (پس از دستمزد نیروها)" value={short(t.profit)} sub={`دستمزدها: ${short(t.fees)}`} />}
+                        {fin && <Tile label="سود (پس از دستمزد و هزینه)" value={short(t.profit)} sub={`دستمزدها: ${short(t.fees)} · هزینه‌ها: ${short(t.expenses)}`} />}
                         <Tile label="نرخ انجام وظایف" value={`${toPersianNum(doneRate)}٪`} sub={`${toPersianNum(Number(data.tasks.overdue) || 0)} عقب‌افتاده · ${toPersianNum(Number(data.tasks.issues) || 0)} مانع`} />
                     </div>
                     {fin && data.excluded.length > 0 && (

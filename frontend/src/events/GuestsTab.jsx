@@ -3,7 +3,7 @@ import { useBranding } from '../lib/branding';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api';
 import { toast, confirmDialog, formDialog } from '../lib/ui';
-import { toPersianNum, toJalaliDateTime, matches, exportToCSV } from '../lib/utils';
+import { toPersianNum, toJalaliDateTime, matches, exportToCSV, parseDate } from '../lib/utils';
 import { parseGuestCsv } from '../lib/guestCsv';
 import { navigate } from '../lib/router';
 import { Icons } from '../components/Icons';
@@ -27,6 +27,23 @@ export default function GuestsTab({ eventId, eventTitle }) {
     const guests = data.guests;
     const list = guests.filter(g => (!cat || g.category === cat) && matches(q, g.full_name, g.organization, g.phone));
     const checked = guests.filter(g => g.checked_in_at).length;
+    const count = (f) => toPersianNum(guests.filter(f).length);
+    const scored = guests.filter(g => g.survey_score);
+    const avg = scored.length ? (scored.reduce((s, g) => s + Number(g.survey_score), 0) / scored.length).toFixed(1).replace('.', '٫') : '';
+    const started = !!data.event.start_date && parseDate(data.event.start_date) < new Date();
+    const copyLink = async (g) => {
+        const link = `${window.location.href.split('#')[0]}#/invite/${g.qr_token}`;
+        try { await navigator.clipboard.writeText(link); toast(`لینک دعوت‌نامه «${g.full_name}» کپی شد.`); } catch (e) { await formDialog({ title: 'لینک دعوت‌نامه', fields: [{ name: 'l', label: g.full_name, value: link }], confirmText: 'بستن' }); }
+    };
+    const invite = async (kind) => {
+        const survey = kind === 'survey';
+        const targets = guests.filter(g => (survey ? g.checked_in_at && !g.survey_sent_at && !g.survey_score : !g.invited_at && g.rsvp !== 'no'));
+        if (!targets.length) return toast(survey ? 'همه مهمان‌های حاضر پیش‌تر پیامک نظرسنجی گرفته‌اند.' : 'برای همه مهمانان دعوت‌نامه فرستاده شده است.', 'info');
+        const n = targets.filter(g => g.phone).length;
+        if (!(await confirmDialog({ title: survey ? 'پیامک نظرسنجی' : 'پیامک دعوت‌نامه', message: `برای ${toPersianNum(n)} مهمان پیامک فرستاده می‌شود${targets.length > n ? ` (${toPersianNum(targets.length - n)} نفر شماره ندارند)` : ''}. هزینه پیامک از پنل شما کم می‌شود.`, confirmText: 'ارسال' }))) return;
+        const r = await api('send_invites', { event_id: eventId, kind });
+        if (r) { toast(`${toPersianNum(r.sent)} پیامک در صف ارسال قرار گرفت.${r.no_phone ? ` ${toPersianNum(r.no_phone)} نفر شماره ندارند.` : ''}`, 'success', 6000); load(); }
+    };
 
     const editGuest = async (g = null) => {
         const v = await formDialog({
@@ -73,14 +90,19 @@ export default function GuestsTab({ eventId, eventTitle }) {
                 <div className="glass rounded-2xl border p-4"><div className="text-xs text-slate-500 dark:text-slate-400">پذیرش‌شده</div><div className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">{toPersianNum(checked)}</div></div>
                 <div className="glass rounded-2xl border p-4"><div className="text-xs text-slate-500 dark:text-slate-400">در انتظار</div><div className="text-2xl font-bold text-amber-600 dark:text-amber-400">{toPersianNum(guests.length - checked)}</div></div>
             </div>
+            {(guests.some(g => g.rsvp) || avg) && <p className="text-sm text-slate-700 dark:text-slate-200 glass border rounded-2xl px-4 py-3">پاسخ دعوت: <b>{count(g => g.rsvp === 'yes')}</b> می‌آیند · <b>{count(g => g.rsvp === 'no')}</b> نمی‌آیند · <b>{count(g => !g.rsvp)}</b> بی‌پاسخ{avg && <> · نظرسنجی: <b>{toPersianNum(avg)} از ۵</b> ({toPersianNum(scored.length)} نفر)</>}</p>}
             <div className="flex flex-wrap gap-2">
                 {data.can_checkin && <button type="button" onClick={() => navigate(`checkin/${eventId}`)} className="btn-grad px-4 py-2.5 rounded-xl font-bold inline-flex items-center gap-2">📷 پذیرش با QR</button>}
                 {data.can_manage && <button type="button" onClick={() => editGuest()} className="glass border px-4 py-2.5 rounded-xl font-semibold">+ افزودن مهمان</button>}
                 {data.can_manage && <button type="button" onClick={() => fileRef.current.click()} className="glass border px-4 py-2.5 rounded-xl font-semibold">ورود از فایل CSV</button>}
                 {data.can_checkin && <button type="button" onClick={printBadges} className="glass border px-4 py-2.5 rounded-xl font-semibold inline-flex items-center gap-2"><Icons.Printer /> چاپ کارت‌ها</button>}
+                {data.can_manage && data.sms_ready && guests.length > 0 && !started && <button type="button" onClick={() => invite('invite')} className="glass border px-4 py-2.5 rounded-xl font-semibold">✉ پیامک دعوت‌نامه</button>}
+                {data.can_manage && data.sms_ready && started && checked > 0 && <button type="button" onClick={() => invite('survey')} className="glass border px-4 py-2.5 rounded-xl font-semibold">★ پیامک نظرسنجی</button>}
                 <button type="button" onClick={() => exportToCSV(guests, `Guests_${eventId}`, [
                     { key: 'full_name', label: 'نام' }, { key: 'phone', label: 'تلفن' }, { key: 'organization', label: 'سازمان' }, { key: 'category', label: 'دسته' },
                     { key: 'checked_in_at', label: 'زمان پذیرش', value: g => g.checked_in_at ? toJalaliDateTime(g.checked_in_at) : '' }, { key: 'checked_in_by', label: 'پذیرش توسط' },
+                    { key: 'rsvp', label: 'پاسخ دعوت', value: g => ({ yes: 'می‌آید', no: 'نمی‌آید' }[g.rsvp] || '') },
+                    ...(data.can_manage ? [{ key: 'rsvp_note', label: 'توضیح مهمان' }, { key: 'survey_score', label: 'امتیاز نظرسنجی' }, { key: 'survey_comment', label: 'نظر مهمان' }] : []),
                 ])} className="glass border px-4 py-2.5 rounded-xl font-semibold inline-flex items-center gap-2"><Icons.Download /> خروجی اکسل</button>
                 <input ref={fileRef} type="file" accept=".csv,.txt,text/csv" className="hidden" onChange={e => { if (e.target.files[0]) importFile(e.target.files[0]); e.target.value = null; }} />
             </div>
@@ -101,9 +123,11 @@ export default function GuestsTab({ eventId, eventTitle }) {
                         <div className="flex-1 min-w-[10rem]">
                             <div className="font-semibold text-slate-800 dark:text-white">{toPersianNum(g.full_name)} {g.category !== 'عادی' && <span className="text-[11px] bg-grad text-white px-2 py-0.5 rounded-full mr-1">{g.category}</span>}</div>
                             <div className="text-xs text-slate-500 dark:text-slate-400">{[g.organization, g.phone && toPersianNum(g.phone)].filter(Boolean).join(' · ')}</div>
+                            {(g.rsvp || g.invited_at || g.rsvp_note || g.survey_score) && <div className="text-xs mt-0.5 text-slate-600 dark:text-slate-300">{[g.rsvp === 'yes' ? 'می‌آید' : g.rsvp === 'no' ? 'نمی‌آید' : g.invited_at && 'دعوت شده، بی‌پاسخ', g.rsvp_note && `«${toPersianNum(g.rsvp_note)}»`, g.survey_score && `★ ${toPersianNum(g.survey_score)}${g.survey_comment ? ` «${toPersianNum(g.survey_comment)}»` : ''}`].filter(Boolean).join(' · ')}</div>}
                             {g.checked_in_at && <div className="text-xs text-emerald-700 dark:text-emerald-400 mt-0.5">✓ پذیرش: <bdi>{toJalaliDateTime(g.checked_in_at)}</bdi> توسط {g.checked_in_by}</div>}
                         </div>
                         {data.can_checkin && <button type="button" onClick={() => toggle(g)} className={`px-3 py-2 rounded-xl text-sm font-semibold border ${g.checked_in_at ? 'glass-soft text-slate-600 dark:text-slate-300' : 'bg-emerald-600 text-white border-transparent'}`}>{g.checked_in_at ? 'لغو پذیرش' : 'پذیرش'}</button>}
+                        {data.can_manage && <button type="button" onClick={() => copyLink(g)} className="p-2 rounded-lg text-slate-500" aria-label={`کپی لینک دعوت‌نامه ${g.full_name}`} title="کپی لینک دعوت‌نامه"><Icons.Link /></button>}
                         {data.can_manage && <button type="button" onClick={() => editGuest(g)} className="p-2 rounded-lg text-slate-500" aria-label={`ویرایش ${g.full_name}`}><Icons.Edit /></button>}
                         {data.can_manage && <button type="button" onClick={() => delGuest(g)} className="p-2 rounded-lg text-red-500" aria-label={`حذف ${g.full_name}`}><Icons.Trash /></button>}
                     </li>
